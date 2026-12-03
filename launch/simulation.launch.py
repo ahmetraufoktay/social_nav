@@ -18,6 +18,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.actions import Node, LifecycleNode
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
 from lifecycle_msgs.msg import Transition
@@ -44,6 +45,12 @@ def generate_launch_description():
     dr_spaam_ros = FindPackageShare('dr_spaam_ros')
 
     ARGS = [
+        DeclareLaunchArgument(
+            name='namespace',
+            default_value='',
+            description='Robot namespace'
+        ),
+
         DeclareLaunchArgument(
             name='world',
             default_value='depot',
@@ -103,6 +110,21 @@ def generate_launch_description():
             'human_detection',
             default_value='true',
             description='Enter true if you want human detection (DR-SPAAM + RGB-D) else false'
+        ),
+
+        DeclareLaunchArgument(
+            'human_source',
+            default_value='detector',
+            choices=['detector', 'actors'],
+            description='Where people come from: detector (YOLO + DR-SPAAM) | '
+                        'actors (true Gazebo poses, perfect-perception experiment)'
+        ),
+
+        DeclareLaunchArgument(
+            'actor_range',
+            default_value='0.0',
+            description='human_source:=actors only: see people within this many '
+                        'metres of the robot (0 = everywhere)'
         ),
 
         DeclareLaunchArgument(
@@ -170,7 +192,7 @@ def generate_launch_description():
         actions=[
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
-                    PathJoinSubstitution([tb4_gz, 'launch', 'turtlebot4_spawn.launch.py'])
+                    PathJoinSubstitution([soc_nav, 'launch', 'turtlebot4_spawn.launch.py'])
                 ),
                 launch_arguments={
                     'use_sim_time': LaunchConfiguration('use_sim_time'), 
@@ -224,16 +246,43 @@ def generate_launch_description():
         LaunchConfiguration('mode'), "' == 'lifelong'"
     ]))
 
-    nav2_navigation_only = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution([nav2_bringup, 'launch', 'navigation_launch.py'])
-        ),
-        launch_arguments={
-            'use_sim_time': LaunchConfiguration('use_sim_time'),
-            'params_file': LaunchConfiguration('params_file'),
-            'autostart': 'true',
-            'use_composition': 'False',
-        }.items()
+    def nav2_node(package, name, remappings=()):
+        return Node(
+            package=package,
+            executable=name,
+            name=name,
+            output='screen',
+            parameters=[
+                LaunchConfiguration('params_file'),
+                {'use_sim_time': LaunchConfiguration('use_sim_time')},
+            ],
+            remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static'), *remappings],
+        )
+
+    nav_cmd = [('cmd_vel', 'cmd_vel_nav')]
+    nav2_navigation_only = GroupAction(
+        actions=[
+            nav2_node('nav2_controller', 'controller_server', nav_cmd),
+            nav2_node('nav2_planner', 'planner_server'),
+            nav2_node('nav2_behaviors', 'behavior_server', nav_cmd),
+            nav2_node('nav2_bt_navigator', 'bt_navigator'),
+            nav2_node('nav2_velocity_smoother', 'velocity_smoother', nav_cmd),
+            nav2_node('nav2_collision_monitor', 'collision_monitor'),
+            Node(
+                package='nav2_lifecycle_manager',
+                executable='lifecycle_manager',
+                name='lifecycle_manager_navigation',
+                output='screen',
+                parameters=[{
+                    'use_sim_time': LaunchConfiguration('use_sim_time'),
+                    'autostart': True,
+                    'node_names': [
+                        'controller_server', 'planner_server', 'behavior_server',
+                        'velocity_smoother', 'collision_monitor', 'bt_navigator',
+                    ],
+                }],
+            ),
+        ]
     )
 
     lifelong_slam = LifecycleNode(
@@ -279,9 +328,9 @@ def generate_launch_description():
         scoped=False,
     )
 
-    # Human Detection
     dr_spaam = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(PathJoinSubstitution([dr_spaam_ros, 'launch', 'dr_spaam_ros.launch.py']))
+        PythonLaunchDescriptionSource(PathJoinSubstitution([dr_spaam_ros, 'launch', 'dr_spaam_ros.launch.py'])),
+        launch_arguments={'scan_topic_name': '/scan_people'}.items()
     )
 
     yolo_node = Node(
@@ -311,8 +360,30 @@ def generate_launch_description():
         scoped=True
     )
 
+    # Perfect-perception experiment: no YOLO / DR-SPAAM / tracker at all
+    actor_humans = Node(
+        package='social_nav',
+        executable='actor_humans',
+        output='screen',
+        parameters=[{
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'max_range': ParameterValue(LaunchConfiguration('actor_range'), value_type=float),
+        }]
+    )
+
+    def source_is(name):
+        return IfCondition(PythonExpression([
+            "'", LaunchConfiguration('human_detection'), "'.lower() == 'true' and '",
+            LaunchConfiguration('human_source'), "' == '", name, "'"
+        ]))
+
     human_detection_group = GroupAction(
-        actions=[torch_nodes, human_detector, human_state_visualizer],
+        actions=[
+            GroupAction([scan_throttle, torch_nodes, human_detector],
+                        condition=source_is('detector')),
+            GroupAction([actor_humans], condition=source_is('actors')),
+            human_state_visualizer,
+        ],
         condition=IfCondition(LaunchConfiguration('human_detection'))
     )
 
