@@ -1,0 +1,6 @@
+<library path="social_costmap_layer">
+    <class type="social_costmap_layer::SocialLayer" base_class_type="nav2_costmap_2d::Layer">
+        <description>PoseArray ile gelen insanların etrafına asimetrik Gauss kişisel alan maliyeti
+            ekler.</description>
+    </class>
+</library>
