@@ -102,13 +102,13 @@ void HumanDetector::timer_cb() {
     }
 
     // SPAAM COORDINATE TRANSFORMATION
-    std::vector<geometry_msgs::msg::Pose> spaam_in_base;
+    std::vector<geometry_msgs::msg::Pose> spaam_in_fixed;
     if (spaam_array_) {
         for (const auto &lidar_pose : spaam_array_->poses) {
-            geometry_msgs::msg::Pose base_lidar_pose;
+            geometry_msgs::msg::Pose fixed_lidar_pose;
             if (transform_pose_(lidar_pose, spaam_array_->header.frame_id,
-                                "base_link", base_lidar_pose)) {
-                spaam_in_base.push_back(base_lidar_pose);
+                                fixed_frame_, fixed_lidar_pose)) {
+                spaam_in_fixed.push_back(fixed_lidar_pose);
             }
         }
     }
@@ -122,7 +122,7 @@ void HumanDetector::timer_cb() {
     float fy = cam_model_.fy();
     float cy = cam_model_.cy();
 
-    std::vector<geometry_msgs::msg::Pose> yolo_in_base;
+    std::vector<geometry_msgs::msg::Pose> yolo_in_fixed;
     for (const auto &detection : yolo_array_->detections) {
         double u = detection.bbox.center.position.x;
         double v = detection.bbox.center.position.y;
@@ -142,18 +142,19 @@ void HumanDetector::timer_cb() {
         optical_pose.position.z = z_meter;
         optical_pose.orientation.w = 1;
 
-        geometry_msgs::msg::Pose base_pose;
+        geometry_msgs::msg::Pose fixed_pose;
         if (transform_pose_(optical_pose, depth_img_->header.frame_id,
-                            "base_link", base_pose)) {
-            yolo_in_base.push_back(base_pose);
+                            fixed_frame_, fixed_pose)) {
+            yolo_in_fixed.push_back(fixed_pose);
         }
     }
 
     RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-                         "Transformed - YOLO: %zu, SPAAM: %zu",
-                         yolo_in_base.size(), spaam_in_base.size());
+                         "Transformed to %s - YOLO: %zu, SPAAM: %zu",
+                         fixed_frame_.c_str(), yolo_in_fixed.size(),
+                         spaam_in_fixed.size());
 
-    auto human_output = match_sensors_(yolo_in_base, spaam_in_base);
+    auto human_output = match_sensors_(yolo_in_fixed, spaam_in_fixed);
 
     RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                          "Final Fusion Count: %zu", human_output.humans.size());
@@ -186,17 +187,17 @@ void kf_update(Track &t, double zx, double zy, double r) {
 }
 
 human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
-    std::vector<geometry_msgs::msg::Pose> &yolo_in_base,
-    std::vector<geometry_msgs::msg::Pose> &spaam_in_base) {
+    std::vector<geometry_msgs::msg::Pose> &yolo_in_fixed,
+    std::vector<geometry_msgs::msg::Pose> &spaam_in_fixed) {
 
     human_state_msgs::msg::HumanStateArray human_output;
 
     human_output.header.stamp = this->now();
-    human_output.header.frame_id = "base_link";
+    human_output.header.frame_id = fixed_frame_;
 
     const double MAX_DIST = 0.5;
-    size_t num_yolo = yolo_in_base.size();
-    size_t num_spaam = spaam_in_base.size();
+    size_t num_yolo = yolo_in_fixed.size();
+    size_t num_spaam = spaam_in_fixed.size();
 
     std::vector<int> assignments(num_yolo, -1);
     if (num_yolo > 0 && num_spaam > 0) {
@@ -206,9 +207,9 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
         for (size_t i = 0; i < num_yolo; ++i) {
             for (size_t j = 0; j < num_spaam; ++j) {
                 double dx =
-                    yolo_in_base[i].position.x - spaam_in_base[j].position.x;
+                    yolo_in_fixed[i].position.x - spaam_in_fixed[j].position.x;
                 double dy =
-                    yolo_in_base[i].position.y - spaam_in_base[j].position.y;
+                    yolo_in_fixed[i].position.y - spaam_in_fixed[j].position.y;
                 cost_matrix[i][j] = std::sqrt(dx * dx + dy * dy);
             }
         }
@@ -222,14 +223,16 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
         final_pose.pose.orientation.w = 1.0;
 
         if (matched_spaam_idx != -1) {
-            const auto &sp = spaam_in_base[matched_spaam_idx];
+            const auto &sp = spaam_in_fixed[matched_spaam_idx];
             final_pose.pose.position.x =
-                0.7 * sp.position.x + 0.3 * yolo_in_base[i].position.x;
+                0.7 * sp.position.x + 0.3 * yolo_in_fixed[i].position.x;
             final_pose.pose.position.y =
-                0.7 * sp.position.y + 0.3 * yolo_in_base[i].position.y;
+                0.7 * sp.position.y + 0.3 * yolo_in_fixed[i].position.y;
+            final_pose.pose.position.z = sp.position.z;
         } else {
-            final_pose.pose.position.x = yolo_in_base[i].position.x;
-            final_pose.pose.position.y = yolo_in_base[i].position.y;
+            final_pose.pose.position.x = yolo_in_fixed[i].position.x;
+            final_pose.pose.position.y = yolo_in_fixed[i].position.y;
+            final_pose.pose.position.z = yolo_in_fixed[i].position.z;
         }
         final_pose.pose.position.z = 0.0;
         human_output.humans.push_back(final_pose);
@@ -238,12 +241,6 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
     const auto now = this->now();
     const double MAX_TRACK_DIST = 0.8;
     const size_t M = human_output.humans.size();
-
-    std::vector<geometry_msgs::msg::Pose> meas(M);
-    std::vector<bool> ok(M, false);
-    for (size_t i = 0; i < M; ++i)
-        ok[i] = transform_pose_(human_output.humans[i].pose, "base_link",
-                                fixed_frame_, meas[i]);
 
     for (auto &t : tracks_) {
         double dt = std::clamp((now - t.stamp).seconds(), 0.0, 1.0);
@@ -257,20 +254,22 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
             M, std::vector<double>(tracks_.size(), 0.0));
         for (size_t i = 0; i < M; ++i)
             for (size_t j = 0; j < tracks_.size(); ++j)
-                cost[i][j] = std::hypot(meas[i].position.x - tracks_[j].px,
-                                        meas[i].position.y - tracks_[j].py);
+                cost[i][j] = std::hypot(
+                    human_output.humans[i].pose.position.x - tracks_[j].px,
+                    human_output.humans[i].pose.position.y - tracks_[j].py);
         assign = HungarianAlgorithm::solve(cost, MAX_TRACK_DIST);
     }
 
     std::vector<bool> hit(tracks_.size(), false);
     for (size_t i = 0; i < M; ++i) {
-        if (!ok[i])
-            continue;
+        double mx = human_output.humans[i].pose.position.x;
+        double my = human_output.humans[i].pose.position.y;
+
         int idx = assign[i];
         if (idx == -1) {
             Track t;
-            t.px = meas[i].position.x;
-            t.py = meas[i].position.y;
+            t.px = mx;
+            t.py = my;
             t.P00 = kf_r_;
             t.P01 = 0.0;
             t.P11 = 1.0;
@@ -279,8 +278,7 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
             hit.push_back(true);
             idx = static_cast<int>(tracks_.size()) - 1;
         } else {
-            kf_update(tracks_[idx], meas[i].position.x, meas[i].position.y,
-                      kf_r_);
+            kf_update(tracks_[idx], mx, my, kf_r_);
             tracks_[idx].missed = 0;
             hit[idx] = true;
         }
@@ -293,12 +291,12 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
         if (t.has_heading) {
             tf2::Quaternion q;
             q.setRPY(0, 0, t.yaw);
-            geometry_msgs::msg::Pose p = meas[i];
-            p.orientation = tf2::toMsg(q);
-            geometry_msgs::msg::Pose in_base;
-            if (transform_pose_(p, fixed_frame_, "base_link", in_base))
-                human_output.humans[i].pose.orientation = in_base.orientation;
+            human_output.humans[i].pose.orientation = tf2::toMsg(q);
         }
+
+        human_output.humans[i].velocity.x = t.vx;
+        human_output.humans[i].velocity.y = t.vy;
+        human_output.humans[i].heading_valid = t.has_heading;
     }
 
     std::vector<Track> kept;
