@@ -19,6 +19,10 @@
   <depend>visualization_msgs</depend>
   <depend>human_state_msgs</depend>
 
+  <depend>nav2_costmap_2d</depend>
+  <depend>pluginlib</depend>
+
+
   <exec_depend>rclpy</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
@@ -42,5 +46,6 @@
 
   <export>
     <build_type>ament_cmake</build_type>
+    <nav2_costmap_2d plugin="${prefix}/plugins/social_layer_plugin.xml" />
   </export>
 </package>

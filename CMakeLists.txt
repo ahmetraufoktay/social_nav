@@ -21,6 +21,9 @@ find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(image_geometry REQUIRED)
 
+find_package(nav2_costmap_2d REQUIRED)
+find_package(pluginlib REQUIRED)
+
 find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
@@ -32,6 +35,14 @@ find_package(human_state_msgs REQUIRED)
 add_executable(proxemics_checker src/proxemics_checker.cc)
 add_executable(human_detector src/human_detector.cc)
 add_executable(human_state_visualizer src/human_state_visualizer.cc)
+add_executable(actor_humans src/actor_humans.cc)
+
+add_library(social_costmap_layer SHARED src/social_layer.cc)
+
+target_include_directories(social_costmap_layer PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
 
 target_include_directories(human_detector PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -47,6 +58,17 @@ target_include_directories(human_state_visualizer PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
+
+target_link_libraries(social_costmap_layer
+  nav2_costmap_2d::nav2_costmap_2d_core
+  pluginlib::pluginlib
+  rclcpp::rclcpp
+  tf2::tf2
+  tf2_ros::tf2_ros
+  tf2_geometry_msgs::tf2_geometry_msgs
+  ${human_state_msgs_TARGETS}
+)
+pluginlib_export_plugin_description_file(nav2_costmap_2d plugins/social_layer_plugin.xml)
 
 target_link_libraries(human_detector
   rclcpp::rclcpp
@@ -79,9 +101,23 @@ target_link_libraries(human_state_visualizer
   ${visualization_msgs_TARGETS}
 )
 
+target_link_libraries(actor_humans
+  rclcpp::rclcpp
+  ${geometry_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
+  ${human_state_msgs_TARGETS}
+)
+
+install(TARGETS social_costmap_layer
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+
 install(TARGETS
   proxemics_checker
   human_detector
+  actor_humans
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -103,6 +139,7 @@ install(DIRECTORY
   config
   maps
   weights
+  urdf
   DESTINATION share/${PROJECT_NAME}
 )
 
