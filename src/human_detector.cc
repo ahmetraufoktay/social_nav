@@ -88,7 +88,6 @@ void HumanDetector::spaam_cb_(
 
 void HumanDetector::timer_cb() {
     bool updated = false;
-    rclcpp::Time out_stamp{0, 0, RCL_ROS_TIME};
 
     if (camera_model_initialized_ && yolo_array_ && depth_img_) {
         const rclcpp::Time yolo_stamp(yolo_array_->header.stamp);
@@ -108,7 +107,8 @@ void HumanDetector::timer_cb() {
             std::vector<Measurement> yolo_meas;
             for (const auto &detection : yolo_array_->detections) {
                 double u = detection.bbox.center.position.x;
-                double v = detection.bbox.center.position.y;
+                double v = detection.bbox.center.position.y -
+                           0.25 * detection.bbox.size_y;
 
                 float z_meter = process_depth(depth_img_, u, v);
 
@@ -138,7 +138,6 @@ void HumanDetector::timer_cb() {
             associate_tracks_(yolo_meas, yolo_stamp, false);
             last_yolo_stamp_ = yolo_stamp;
             updated = true;
-            out_stamp = yolo_stamp;
         }
     }
 
@@ -160,15 +159,14 @@ void HumanDetector::timer_cb() {
             associate_tracks_(spaam_meas, spaam_stamp, true);
             last_spaam_stamp_ = spaam_stamp;
             updated = true;
-            if (spaam_stamp > out_stamp)
-                out_stamp = spaam_stamp;
         }
     }
 
     if (!updated)
         return;
 
-    auto human_output = build_output_(out_stamp);
+    auto human_output =
+        build_output_(std::max(last_yolo_stamp_, last_spaam_stamp_));
 
     RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                          "Final Fusion Count: %zu", human_output.humans.size());
@@ -246,10 +244,23 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
             t.cam_hit = false;
 
     for (auto &t : tracks_) {
-        double dt = std::clamp((stamp - t.stamp).seconds(), 0.0, 1.0);
+        if (stamp <= t.stamp)
+            continue;
+        double dt = std::min((stamp - t.stamp).seconds(), 1.0);
         kf_predict(t, dt, kf_q_);
         t.stamp = stamp;
     }
+
+    // Bring a late measurement to the track's time using the track's velocity:
+    // z' = z + v * lag, R' = R + lag^2 * P11. No-op when lag is 0.
+    auto carry_forward = [&stamp](const Measurement &m, const Track &t) {
+        const double lag = std::max((t.stamp - stamp).seconds(), 0.0);
+        Measurement out = m;
+        out.x += t.vx * lag;
+        out.y += t.vy * lag;
+        out.r += lag * lag * t.P11;
+        return out;
+    };
 
     std::vector<int> assign(M, -1);
     if (M > 0 && !tracks_.empty()) {
@@ -265,12 +276,11 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         const double GATED = 1e6;
         for (size_t i = 0; i < M; ++i) {
             for (size_t j = 0; j < tracks_.size(); ++j) {
-                const double hx = meas[i].x;
-                const double hy = meas[i].y;
+                const Measurement m = carry_forward(meas[i], tracks_[j]);
 
-                const double S = tracks_[j].P00 + meas[i].r;
-                const double dx = hx - tracks_[j].px;
-                const double dy = hy - tracks_[j].py;
+                const double S = tracks_[j].P00 + m.r;
+                const double dx = m.x - tracks_[j].px;
+                const double dy = m.y - tracks_[j].py;
 
                 const double d2 = (dx * dx + dy * dy) / S;
                 cost[i][j] = (d2 > gate_chi2_) ? GATED : d2 + 2.0 * std::log(S);
@@ -308,17 +318,18 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         } else {
             Track &t = tracks_[idx];
 
-            kf_update(t, hx, hy, meas[i].r);
-            t.last_update = stamp;
+            const Measurement m = carry_forward(meas[i], t);
+            kf_update(t, m.x, m.y, m.r);
+            t.last_update = std::max(t.last_update, stamp);
             if (is_lidar)
                 t.last_lidar = stamp;
             else
                 t.cam_hit = true;
 
-            t.hist.push_back({stamp, t.px, t.py});
+            t.hist.push_back({t.stamp, t.px, t.py});
 
             while (!t.hist.empty() &&
-                   (stamp - t.hist.front().t).seconds() > 1.5)
+                   (t.stamp - t.hist.front().t).seconds() > 1.5)
                 t.hist.pop_front();
 
             if (t.hist.size() >= 2) {
