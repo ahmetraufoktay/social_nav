@@ -10,6 +10,7 @@
 
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/header.hpp>
 
 #include <image_geometry/pinhole_camera_model.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
@@ -29,14 +30,36 @@ using namespace std::chrono_literals;
 
 namespace SocialNav {
 
+struct Sample {
+    rclcpp::Time t;
+    double x, y;
+};
+
+struct Measurement {
+    double x, y;
+    double r;
+};
+
 struct Track {
+    int id;
     double px, py;
     double vx = 0.0, vy = 0.0;
     double P00, P01, P11;
     double yaw = 0.0;
     bool has_heading = false;
-    int missed = 0;
-    rclcpp::Time stamp;
+
+    double L = 0.0;
+    double L_mot = 0.0;
+    double L_cam = 0.0;
+
+    bool confirmed = false;
+    bool cam_hit = false;
+    std::deque<Sample> hist;
+
+    rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
+    rclcpp::Time last_update{0, 0, RCL_ROS_TIME};
+    rclcpp::Time last_lidar{0, 0, RCL_ROS_TIME};
+    rclcpp::Time last_cam_eval{0, 0, RCL_ROS_TIME};
 };
 
 class HumanDetector : public ::rclcpp::Node {
@@ -62,13 +85,20 @@ class HumanDetector : public ::rclcpp::Node {
     std::vector<Track> tracks_;
     std::string fixed_frame_;
     double v_min_, kf_q_, kf_r_;
-    int max_missed_;
+    double max_age_;
+    double max_age_confirmed_;
+    double gate_chi2_;
+    double fov_max_range_;
 
     sensor_msgs::msg::Image::ConstSharedPtr depth_img_;
     image_geometry::PinholeCameraModel cam_model_;
     vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array_;
     geometry_msgs::msg::PoseArray::ConstSharedPtr spaam_array_;
 
+    rclcpp::Time last_yolo_stamp_{0, 0, RCL_ROS_TIME};
+    rclcpp::Time last_spaam_stamp_{0, 0, RCL_ROS_TIME};
+
+    int next_id_{0};
     bool camera_model_initialized_{false};
     bool yolo_received_{false};
     bool depth_received_{false};
@@ -82,15 +112,20 @@ class HumanDetector : public ::rclcpp::Node {
 
     void timer_cb();
 
-    human_state_msgs::msg::HumanStateArray
-    match_sensors_(std::vector<geometry_msgs::msg::Pose> &yolo_in_base,
-                   std::vector<geometry_msgs::msg::Pose> &spaam_in_base);
-
     bool transform_pose_(const geometry_msgs::msg::Pose &in,
-                         const std::string &src, const std::string &dst,
-                         geometry_msgs::msg::Pose &out);
+                         const std_msgs::msg::Header &hdr,
+                         const std::string &dst, geometry_msgs::msg::Pose &out);
     float
     process_depth(const sensor_msgs::msg::Image::ConstSharedPtr &depth_msg,
                   int u, int v, int window = 5);
+
+    void associate_tracks_(const std::vector<Measurement> &meas,
+                           const rclcpp::Time &stamp, bool is_lidar);
+
+    human_state_msgs::msg::HumanStateArray
+    build_output_(const rclcpp::Time &stamp);
+
+    bool in_camera_fov_(const Track &t, const rclcpp::Time &stamp,
+                        double &depth);
 };
 } // namespace SocialNav

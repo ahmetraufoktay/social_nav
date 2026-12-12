@@ -24,7 +24,8 @@ class HungarianAlgorithm {
         for (int i = 0; i < dim; ++i) {
             for (int j = 0; j < dim; ++j) {
                 if (i < n && j < m) {
-                    a[i + 1][j + 1] = cost_matrix[i][j];
+                    const double c = cost_matrix[i][j];
+                    a[i + 1][j + 1] = (c > max_allowed_cost) ? PAD : c;
                 } else {
                     a[i + 1][j + 1] = PAD;
                 }

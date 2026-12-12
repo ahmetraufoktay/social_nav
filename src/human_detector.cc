@@ -6,7 +6,11 @@ HumanDetector::HumanDetector() : Node("human_detector") {
     v_min_ = declare_parameter<double>("v_min", 0.3);
     kf_q_ = declare_parameter<double>("kf_q", 1.0);
     kf_r_ = declare_parameter<double>("kf_r", 0.0225);
-    max_missed_ = declare_parameter<int>("max_missed", 5);
+    max_age_ = declare_parameter<double>("max_age", 0.8);
+    fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
+
+    // Mahalanobis gate: %99 -> 9.21
+    gate_chi2_ = declare_parameter<double>("gate_chi2", 9.21);
 
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
@@ -83,78 +87,88 @@ void HumanDetector::spaam_cb_(
 }
 
 void HumanDetector::timer_cb() {
-    if (!camera_model_initialized_) {
-        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                             "No CAMERA INTRINSIC data available yet.");
-        return;
-    }
+    bool updated = false;
+    rclcpp::Time out_stamp{0, 0, RCL_ROS_TIME};
 
-    if (!yolo_array_) {
-        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                             "No YOLO data available yet.");
-        return;
-    }
+    if (camera_model_initialized_ && yolo_array_ && depth_img_) {
+        const rclcpp::Time yolo_stamp(yolo_array_->header.stamp);
+        if (yolo_stamp != last_yolo_stamp_) {
+            // YOLO COORDINATE TRANSFORMATION
+            // x = (u - cx) * z_meter / fx;
+            // y = (v - cy) * z_meter / fy;
 
-    if (!depth_img_) {
-        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                             "No DEPTH data available yet.");
-        return;
-    }
+            float fx = cam_model_.fx();
+            float cx = cam_model_.cx();
+            float fy = cam_model_.fy();
+            float cy = cam_model_.cy();
 
-    // SPAAM COORDINATE TRANSFORMATION
-    std::vector<geometry_msgs::msg::Pose> spaam_in_fixed;
-    if (spaam_array_) {
-        for (const auto &lidar_pose : spaam_array_->poses) {
-            geometry_msgs::msg::Pose fixed_lidar_pose;
-            if (transform_pose_(lidar_pose, spaam_array_->header.frame_id,
-                                fixed_frame_, fixed_lidar_pose)) {
-                spaam_in_fixed.push_back(fixed_lidar_pose);
+            std_msgs::msg::Header cam_hdr = depth_img_->header;
+            cam_hdr.stamp = yolo_array_->header.stamp;
+
+            std::vector<Measurement> yolo_meas;
+            for (const auto &detection : yolo_array_->detections) {
+                double u = detection.bbox.center.position.x;
+                double v = detection.bbox.center.position.y;
+
+                float z_meter = process_depth(depth_img_, u, v);
+
+                if (std::isnan(z_meter)) {
+                    continue;
+                }
+
+                geometry_msgs::msg::Pose optical_pose;
+                optical_pose.position.x = (u - cx) * z_meter / fx;
+                optical_pose.position.y = (v - cy) * z_meter / fy;
+                optical_pose.position.z = z_meter;
+                optical_pose.orientation.w = 1.0;
+
+                geometry_msgs::msg::Pose fixed_pose;
+                if (!transform_pose_(optical_pose, cam_hdr, fixed_frame_,
+                                     fixed_pose)) {
+                    continue;
+                }
+
+                const double sigma = 0.05 + 0.015 * z_meter * z_meter;
+                Measurement m;
+                m.x = fixed_pose.position.x;
+                m.y = fixed_pose.position.y;
+                m.r = std::max(sigma * sigma, 0.025);
+                yolo_meas.push_back(m);
             }
+            associate_tracks_(yolo_meas, yolo_stamp, false);
+            last_yolo_stamp_ = yolo_stamp;
+            updated = true;
+            out_stamp = yolo_stamp;
         }
     }
 
-    // YOLO COORDINATE TRANSFORMATION
-    // x = (u - cx) * z_meter / fx;
-    // y = (v - cy) * z_meter / fy;
-
-    float fx = cam_model_.fx();
-    float cx = cam_model_.cx();
-    float fy = cam_model_.fy();
-    float cy = cam_model_.cy();
-
-    std::vector<geometry_msgs::msg::Pose> yolo_in_fixed;
-    for (const auto &detection : yolo_array_->detections) {
-        double u = detection.bbox.center.position.x;
-        double v = detection.bbox.center.position.y;
-
-        float z_meter = process_depth(depth_img_, u, v);
-
-        if (std::isnan(z_meter)) {
-            continue;
-        }
-
-        float x = (u - cx) * z_meter / fx;
-        float y = (v - cy) * z_meter / fy;
-
-        geometry_msgs::msg::Pose optical_pose;
-        optical_pose.position.x = x;
-        optical_pose.position.y = y;
-        optical_pose.position.z = z_meter;
-        optical_pose.orientation.w = 1;
-
-        geometry_msgs::msg::Pose fixed_pose;
-        if (transform_pose_(optical_pose, depth_img_->header.frame_id,
-                            fixed_frame_, fixed_pose)) {
-            yolo_in_fixed.push_back(fixed_pose);
+    if (spaam_array_) {
+        const rclcpp::Time spaam_stamp(spaam_array_->header.stamp);
+        if (spaam_stamp != last_spaam_stamp_) {
+            std::vector<Measurement> spaam_meas;
+            for (const auto &lidar_pose : spaam_array_->poses) {
+                geometry_msgs::msg::Pose fixed_lidar_pose;
+                if (transform_pose_(lidar_pose, spaam_array_->header,
+                                    fixed_frame_, fixed_lidar_pose)) {
+                    Measurement m;
+                    m.x = fixed_lidar_pose.position.x;
+                    m.y = fixed_lidar_pose.position.y;
+                    m.r = 0.0225;
+                    spaam_meas.push_back(m);
+                }
+            }
+            associate_tracks_(spaam_meas, spaam_stamp, true);
+            last_spaam_stamp_ = spaam_stamp;
+            updated = true;
+            if (spaam_stamp > out_stamp)
+                out_stamp = spaam_stamp;
         }
     }
 
-    RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-                         "Transformed to %s - YOLO: %zu, SPAAM: %zu",
-                         fixed_frame_.c_str(), yolo_in_fixed.size(),
-                         spaam_in_fixed.size());
+    if (!updated)
+        return;
 
-    auto human_output = match_sensors_(yolo_in_fixed, spaam_in_fixed);
+    auto human_output = build_output_(out_stamp);
 
     RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                          "Final Fusion Count: %zu", human_output.humans.size());
@@ -186,101 +200,141 @@ void kf_update(Track &t, double zx, double zy, double r) {
     t.P11 -= K1 * p01;
 }
 
-human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
-    std::vector<geometry_msgs::msg::Pose> &yolo_in_fixed,
-    std::vector<geometry_msgs::msg::Pose> &spaam_in_fixed) {
+bool HumanDetector::in_camera_fov_(const Track &t, const rclcpp::Time &stamp,
+                                   double &depth) {
+    depth = 0.0;
+    if (!camera_model_initialized_ || !depth_img_)
+        return false;
 
-    human_state_msgs::msg::HumanStateArray human_output;
+    geometry_msgs::msg::Pose in;
+    in.position.x = t.px;
+    in.position.y = t.py;
+    in.position.z = 1.0;
+    in.orientation.w = 1.0;
 
-    human_output.header.stamp = this->now();
-    human_output.header.frame_id = fixed_frame_;
+    std_msgs::msg::Header src;
+    src.frame_id = fixed_frame_;
+    src.stamp = stamp;
 
-    const double MAX_DIST = 0.5;
-    size_t num_yolo = yolo_in_fixed.size();
-    size_t num_spaam = spaam_in_fixed.size();
+    geometry_msgs::msg::Pose cam;
+    if (!transform_pose_(in, src, depth_img_->header.frame_id, cam))
+        return false;
 
-    std::vector<int> assignments(num_yolo, -1);
-    if (num_yolo > 0 && num_spaam > 0) {
-        std::vector<std::vector<double>> cost_matrix(
-            num_yolo, std::vector<double>(num_spaam, 0.0));
+    const double z = cam.position.z;
+    if (z < 0.2 || z > fov_max_range_)
+        return false;
 
-        for (size_t i = 0; i < num_yolo; ++i) {
-            for (size_t j = 0; j < num_spaam; ++j) {
-                double dx =
-                    yolo_in_fixed[i].position.x - spaam_in_fixed[j].position.x;
-                double dy =
-                    yolo_in_fixed[i].position.y - spaam_in_fixed[j].position.y;
-                cost_matrix[i][j] = std::sqrt(dx * dx + dy * dy);
-            }
-        }
+    const cv::Point2d px = cam_model_.project3dToPixel(
+        cv::Point3d(cam.position.x, cam.position.y, z));
+    const double width = cam_model_.fullResolution().width;
+    const double margin = 0.05 * width;
+    if (px.x < margin || px.x > width - margin)
+        return false;
 
-        assignments = HungarianAlgorithm::solve(cost_matrix, MAX_DIST);
-    }
+    depth = z;
+    return true;
+}
 
-    for (size_t i = 0; i < num_yolo; ++i) {
-        int matched_spaam_idx = assignments[i];
-        human_state_msgs::msg::HumanState final_pose;
-        final_pose.pose.orientation.w = 1.0;
+void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
+                                      const rclcpp::Time &stamp,
+                                      bool is_lidar) {
 
-        if (matched_spaam_idx != -1) {
-            const auto &sp = spaam_in_fixed[matched_spaam_idx];
-            final_pose.pose.position.x =
-                0.7 * sp.position.x + 0.3 * yolo_in_fixed[i].position.x;
-            final_pose.pose.position.y =
-                0.7 * sp.position.y + 0.3 * yolo_in_fixed[i].position.y;
-            final_pose.pose.position.z = sp.position.z;
-        } else {
-            final_pose.pose.position.x = yolo_in_fixed[i].position.x;
-            final_pose.pose.position.y = yolo_in_fixed[i].position.y;
-            final_pose.pose.position.z = yolo_in_fixed[i].position.z;
-        }
-        final_pose.pose.position.z = 0.0;
-        human_output.humans.push_back(final_pose);
-    }
+    const size_t M = meas.size();
 
-    const auto now = this->now();
-    const double MAX_TRACK_DIST = 0.8;
-    const size_t M = human_output.humans.size();
+    if (!is_lidar)
+        for (auto &t : tracks_)
+            t.cam_hit = false;
 
     for (auto &t : tracks_) {
-        double dt = std::clamp((now - t.stamp).seconds(), 0.0, 1.0);
+        double dt = std::clamp((stamp - t.stamp).seconds(), 0.0, 1.0);
         kf_predict(t, dt, kf_q_);
-        t.stamp = now;
+        t.stamp = stamp;
     }
 
     std::vector<int> assign(M, -1);
     if (M > 0 && !tracks_.empty()) {
+
         std::vector<std::vector<double>> cost(
             M, std::vector<double>(tracks_.size(), 0.0));
-        for (size_t i = 0; i < M; ++i)
-            for (size_t j = 0; j < tracks_.size(); ++j)
-                cost[i][j] = std::hypot(
-                    human_output.humans[i].pose.position.x - tracks_[j].px,
-                    human_output.humans[i].pose.position.y - tracks_[j].py);
-        assign = HungarianAlgorithm::solve(cost, MAX_TRACK_DIST);
+
+        // Mahalanobis Distance
+        // S = P00 + r
+        // d2 = (dx^2 + dy^2) / S
+        // Cost = d2 + 2 ln S Gauss negative log probability
+
+        const double GATED = 1e6;
+        for (size_t i = 0; i < M; ++i) {
+            for (size_t j = 0; j < tracks_.size(); ++j) {
+                const double hx = meas[i].x;
+                const double hy = meas[i].y;
+
+                const double S = tracks_[j].P00 + meas[i].r;
+                const double dx = hx - tracks_[j].px;
+                const double dy = hy - tracks_[j].py;
+
+                const double d2 = (dx * dx + dy * dy) / S;
+                cost[i][j] = (d2 > gate_chi2_) ? GATED : d2 + 2.0 * std::log(S);
+            }
+        }
+
+        assign = HungarianAlgorithm::solve(cost, GATED / 2.0);
     }
 
-    std::vector<bool> hit(tracks_.size(), false);
     for (size_t i = 0; i < M; ++i) {
-        double mx = human_output.humans[i].pose.position.x;
-        double my = human_output.humans[i].pose.position.y;
+        const double hx = meas[i].x;
+        const double hy = meas[i].y;
 
         int idx = assign[i];
         if (idx == -1) {
             Track t;
-            t.px = mx;
-            t.py = my;
-            t.P00 = kf_r_;
+            t.id = next_id_++;
+            t.px = hx;
+            t.py = hy;
+            t.P00 = meas[i].r;
             t.P01 = 0.0;
             t.P11 = 1.0;
-            t.stamp = now;
+
+            t.cam_hit = !is_lidar;
+
+            t.stamp = stamp;
+            t.last_update = stamp;
+
+            if (is_lidar)
+                t.last_lidar = stamp;
+            t.hist.push_back({stamp, hx, hy});
+
             tracks_.push_back(t);
-            hit.push_back(true);
             idx = static_cast<int>(tracks_.size()) - 1;
         } else {
-            kf_update(tracks_[idx], mx, my, kf_r_);
-            tracks_[idx].missed = 0;
-            hit[idx] = true;
+            Track &t = tracks_[idx];
+
+            kf_update(t, hx, hy, meas[i].r);
+            t.last_update = stamp;
+            if (is_lidar)
+                t.last_lidar = stamp;
+            else
+                t.cam_hit = true;
+
+            t.hist.push_back({stamp, t.px, t.py});
+
+            while (!t.hist.empty() &&
+                   (stamp - t.hist.front().t).seconds() > 1.5)
+                t.hist.pop_front();
+
+            if (t.hist.size() >= 2) {
+                const Sample &h_oldest = t.hist.front();
+                const Sample &h_newest = t.hist.back();
+
+                double delta_x = std::hypot((h_newest.x - h_oldest.x),
+                                            (h_newest.y - h_oldest.y));
+                double dt = (h_newest.t - h_oldest.t).seconds();
+
+                if (dt >= 1.0 && delta_x > 0.6) {
+                    const double v = delta_x / dt;
+                    if (v >= 0.3 && v <= 2.5)
+                        t.L_mot = 2.5;
+                }
+            }
         }
 
         Track &t = tracks_[idx];
@@ -288,42 +342,88 @@ human_state_msgs::msg::HumanStateArray HumanDetector::match_sensors_(
             t.yaw = std::atan2(t.vy, t.vx);
             t.has_heading = true;
         }
-        if (t.has_heading) {
-            tf2::Quaternion q;
-            q.setRPY(0, 0, t.yaw);
-            human_output.humans[i].pose.orientation = tf2::toMsg(q);
-        }
-
-        human_output.humans[i].velocity.x = t.vx;
-        human_output.humans[i].velocity.y = t.vy;
-        human_output.humans[i].heading_valid = t.has_heading;
     }
 
     std::vector<Track> kept;
-    for (size_t j = 0; j < tracks_.size(); ++j) {
-        if (!hit[j])
-            tracks_[j].missed++;
-        if (tracks_[j].missed <= max_missed_)
-            kept.push_back(tracks_[j]);
+    for (const auto &t : tracks_) {
+        if ((stamp - t.last_update).seconds() <= max_age_)
+            kept.push_back(t);
     }
     tracks_ = std::move(kept);
 
-    return human_output;
+    for (auto &t : tracks_) {
+        double dep = 0.0;
+        const bool fov = in_camera_fov_(t, stamp, dep);
+
+        if (!is_lidar && fov && (stamp - t.last_cam_eval).seconds() >= 0.5) {
+            const double PD = (dep < 4.0) ? 0.5 : 0.2;
+            const double PF = 0.1;
+            t.L_cam += t.cam_hit ? std::log(PD / PF)
+                                 : std::log((1.0 - PD) / (1.0 - PF));
+            t.L_cam = std::clamp(t.L_cam, -4.0, 4.0);
+            t.last_cam_eval = stamp;
+        }
+
+        const bool lidar_recent = (stamp - t.last_lidar).seconds() <= 1.0;
+        t.L = -1.0 + t.L_cam + t.L_mot + (lidar_recent ? 0.8 : 0.0);
+
+        if (!t.confirmed && t.L > 2.2)
+            t.confirmed = true;
+        else if (t.confirmed && t.L < 0.0)
+            t.confirmed = false;
+
+        // --- TEŞHİS ---
+        if (is_lidar) {
+            RCLCPP_INFO(
+                get_logger(),
+                "iz %d L=%.2f cam=%.2f mot=%.1f lidar=%s FOV=%s dep=%.1f %s",
+                t.id, t.L, t.L_cam, t.L_mot, lidar_recent ? "E" : "H",
+                fov ? "E" : "H", dep, t.confirmed ? "ONAYLI" : "aday");
+        }
+    }
+}
+
+human_state_msgs::msg::HumanStateArray
+HumanDetector::build_output_(const rclcpp::Time &stamp) {
+    human_state_msgs::msg::HumanStateArray out;
+    out.header.stamp = stamp;
+    out.header.frame_id = fixed_frame_;
+
+    for (const auto &t : tracks_) {
+        if (t.confirmed) {
+            human_state_msgs::msg::HumanState h;
+            h.id = t.id;
+            h.pose.position.x = t.px;
+            h.pose.position.y = t.py;
+            h.pose.orientation.w = 1.0;
+            if (t.has_heading) {
+                tf2::Quaternion q;
+                q.setRPY(0, 0, t.yaw);
+                h.pose.orientation = tf2::toMsg(q);
+            }
+            h.velocity.x = t.vx;
+            h.velocity.y = t.vy;
+            h.heading_valid = t.has_heading;
+            out.humans.push_back(h);
+        }
+    }
+    return out;
 }
 
 bool HumanDetector::transform_pose_(const geometry_msgs::msg::Pose &in,
-                                    const std::string &src,
+                                    const std_msgs::msg::Header &hdr,
                                     const std::string &dst,
                                     geometry_msgs::msg::Pose &out) {
     geometry_msgs::msg::PoseStamped pin, pout;
-    pin.header.frame_id = src;
-    pin.header.stamp = rclcpp::Time(0);
+    pin.header = hdr;
     pin.pose = in;
     try {
-        pout = tf_buffer_->transform(pin, dst, tf2::durationFromSec(0.05));
+        pout = tf_buffer_->transform(pin, dst, tf2::durationFromSec(0.1));
         out = pout.pose;
         return true;
-    } catch (const tf2::TransformException &) {
+    } catch (const tf2::TransformException &e) {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
+                             "TF hatasi: %s", e.what());
         return false;
     }
 }
