@@ -38,7 +38,6 @@ def detection_python():
 
 def generate_launch_description():
     soc_nav = FindPackageShare('social_nav')
-    tb4_gz = FindPackageShare('turtlebot4_gz_bringup')
     ros_gz_sim = FindPackageShare('ros_gz_sim')
     nav2_bringup = FindPackageShare('nav2_bringup')
 
@@ -328,9 +327,10 @@ def generate_launch_description():
         scoped=False,
     )
 
+    # Human Detection
     dr_spaam = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(PathJoinSubstitution([dr_spaam_ros, 'launch', 'dr_spaam_ros.launch.py'])),
-        launch_arguments={'scan_topic_name': '/scan_people'}.items()
+        launch_arguments={'scan_topic_name': '/scan'}.items()
     )
 
     yolo_node = Node(
@@ -379,7 +379,7 @@ def generate_launch_description():
 
     human_detection_group = GroupAction(
         actions=[
-            GroupAction([scan_throttle, torch_nodes, human_detector],
+            GroupAction([torch_nodes, human_detector],
                         condition=source_is('detector')),
             GroupAction([actor_humans], condition=source_is('actors')),
             human_state_visualizer,
