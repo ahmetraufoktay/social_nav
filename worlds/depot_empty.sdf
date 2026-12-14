@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <world name="depot_empty">
+    <scene>
+      <grid>false</grid>
+    </scene>
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.003</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin name="gz::sim::systems::Physics" filename="gz-sim-physics-system" />
+    <plugin name="gz::sim::systems::UserCommands" filename="gz-sim-user-commands-system" />
+    <plugin name="gz::sim::systems::SceneBroadcaster" filename="gz-sim-scene-broadcaster-system" />
+    <plugin name="gz::sim::systems::Contact" filename="gz-sim-contact-system" />
+    <!--     <plugin name="gz::sim::systems::Sensors" filename="gz-sim-sensors-system">
+      <render_engine>ogre2</render_engine>
+    </plugin> -->
+    <plugin
+      filename="ActorPosePublisher"
+      name="custom_plugins::ActorPosePublisher">
+      <topic>/actors/poses</topic>
+      <frame_id>world</frame_id>
+    </plugin>
+
+    <include>
+      <uri>model://Depot</uri>
+    </include>
+
+    <!-- Insansiz depo: AMCL / SLAM karsilastirmasi icin (benchmark/localization_benchmark.py) -->
+  </world>
+</sdf>

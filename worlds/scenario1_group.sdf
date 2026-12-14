@@ -1,0 +1,282 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <world name="scenario1_group">
+    <scene>
+      <grid>false</grid>
+    </scene>
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.003</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin name="gz::sim::systems::Physics" filename="gz-sim-physics-system" />
+    <plugin name="gz::sim::systems::UserCommands" filename="gz-sim-user-commands-system" />
+    <plugin name="gz::sim::systems::SceneBroadcaster" filename="gz-sim-scene-broadcaster-system" />
+    <plugin name="gz::sim::systems::Contact" filename="gz-sim-contact-system" />
+    <plugin
+      filename="ActorPosePublisher"
+      name="custom_plugins::ActorPosePublisher">
+      <topic>/actors/poses</topic>
+      <frame_id>world</frame_id>
+    </plugin>
+
+    <include>
+      <uri>model://Depot</uri>
+    </include>
+
+    <!-- Konusan Grup (F-formasyonu) — Merkez: (-6.00, 0.00), aralarindaki mesafe: ~1.65 m -->
+
+    <actor name="group_person_1">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-5.18 0.48 1.0 0 0 -2.62</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-5.18 0.48 1.0 0 0 -2.62</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group_person_2">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-6.82 0.48 1.0 0 0 -0.52</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-6.82 0.48 1.0 0 0 -0.52</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group_person_3">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-6.00 -0.95 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-6.00 -0.95 1.0 0 0 1.57</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <!-- 5 kisilik konusan grup. Merkez: (-11.00, 2.20), komsular arasi mesafe: ~1.30 m, herkes merkeze bakar -->
+
+    <actor name="group5_person_1">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-10.24 3.01 1.0 0 0 -2.32</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-10.24 3.01 1.0 0 0 -2.32</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group5_person_2">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-11.54 3.17 1.0 0 0 -1.06</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-11.54 3.17 1.0 0 0 -1.06</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group5_person_3">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-12.09 1.99 1.0 0 0 0.19</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-12.09 1.99 1.0 0 0 0.19</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group5_person_4">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-11.14 1.10 1.0 0 0 1.45</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-11.14 1.10 1.0 0 0 1.45</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group5_person_5">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-9.99 1.73 1.0 0 0 2.71</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-9.99 1.73 1.0 0 0 2.71</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <!-- 2 kisilik konusan grup. Merkez: (-10.00, -2.80), aralarindaki mesafe: 1.20 m, karsilikli bakarlar -->
+
+    <actor name="group2_person_1">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-10.00 -2.20 1.0 0 0 -1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-10.00 -2.20 1.0 0 0 -1.57</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <actor name="group2_person_2">
+      <skin>
+        <filename>model://actor/meshes/stand.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="stand">
+        <filename>model://actor/meshes/stand.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="stand">
+          <waypoint>
+            <time>0.0</time>
+            <pose>-10.00 -3.40 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>10.0</time>
+            <pose>-10.00 -3.40 1.0 0 0 1.57</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+  </world>
+</sdf>

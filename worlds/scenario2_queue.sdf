@@ -1,0 +1,299 @@
+<?xml version="1.0"?>
+<sdf version="1.6">
+  <world name="scenario2_queue">
+    <scene>
+      <grid>false</grid>
+    </scene>
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.003</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin name="gz::sim::systems::Physics" filename="gz-sim-physics-system" />
+    <plugin name="gz::sim::systems::UserCommands" filename="gz-sim-user-commands-system" />
+    <plugin name="gz::sim::systems::SceneBroadcaster" filename="gz-sim-scene-broadcaster-system" />
+    <plugin name="gz::sim::systems::Contact" filename="gz-sim-contact-system" />
+    <plugin
+      filename="ActorPosePublisher"
+      name="custom_plugins::ActorPosePublisher">
+      <topic>/actors/poses</topic>
+      <frame_id>world</frame_id>
+    </plugin>
+
+    <include>
+      <uri>model://Depot</uri>
+    </include>
+
+    <!-- Kuyruk: (-11.29, -5.25) -> (-12.52, -5.25) -> (-13.76, -5.25), aralik: 1.23 m (-X yonu, yaw = 3.14) -->
+    <!-- Kuyruk 150. sn'ye kadar sabit bekler (robotun varmasi icin), sonra her 15 sn'de bir kisi ilerler. 600. sn'de basa doner. -->
+
+    <!-- 1. Kisi (En ilerideki / Kuyruk basi: -13.76, -5.25) -->
+    <actor name="queue_person_1">
+      <skin>
+        <filename>model://actor/meshes/walk.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="walk">
+        <filename>model://actor/meshes/walk.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="walk">
+          <waypoint>
+            <time>0.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 150. sn'ye kadar kuyruk basinda bekleme -->
+          <waypoint>
+            <time>1.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>149.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>150.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- Yana (+Y) donus ve siradan cikis -->
+          <waypoint>
+            <time>150.50</time>
+            <pose>-13.76 -5.25 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>151.38</time>
+            <pose>-13.76 -4.31 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>152.25</time>
+            <pose>-13.76 -3.38 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>153.12</time>
+            <pose>-13.76 -2.44 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>154.00</time>
+            <pose>-13.76 -1.50 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>155.00</time>
+            <pose>-13.76 -1.50 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>599.00</time>
+            <pose>-13.76 -1.50 1.0 0 0 1.57</pose>
+          </waypoint>
+          <waypoint>
+            <time>600.00</time>
+            <pose>-13.76 -1.50 1.0 0 0 1.57</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <!-- 2. Kisi (Orta: -12.52, -5.25) -->
+    <actor name="queue_person_2">
+      <skin>
+        <filename>model://actor/meshes/walk.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="walk">
+        <filename>model://actor/meshes/walk.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="walk">
+          <waypoint>
+            <time>0.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 150. sn'ye kadar bekleme -->
+          <waypoint>
+            <time>1.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>149.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>150.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 1 adim ileri (kuyruk basina): -12.52 -> -13.76 -->
+          <waypoint>
+            <time>151.00</time>
+            <pose>-13.14 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>152.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- Kuyruk basinda 15 sn bekleme -->
+          <waypoint>
+            <time>153.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>166.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>167.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- Yana (+Y) donus ve siradan cikis -->
+          <waypoint>
+            <time>167.50</time>
+            <pose>-13.76 -5.25 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>168.38</time>
+            <pose>-13.45 -4.31 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>169.25</time>
+            <pose>-13.13 -3.38 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>170.12</time>
+            <pose>-12.81 -2.44 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>171.00</time>
+            <pose>-12.50 -1.50 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>172.00</time>
+            <pose>-12.50 -1.50 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>599.00</time>
+            <pose>-12.50 -1.50 1.0 0 0 1.25</pose>
+          </waypoint>
+          <waypoint>
+            <time>600.00</time>
+            <pose>-12.50 -1.50 1.0 0 0 1.25</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+
+    <!-- 3. Kisi (Kuyruk sonu: -11.29, -5.25) -->
+    <actor name="queue_person_3">
+      <skin>
+        <filename>model://actor/meshes/walk.dae</filename>
+        <scale>1.0</scale>
+      </skin>
+      <animation name="walk">
+        <filename>model://actor/meshes/walk.dae</filename>
+        <interpolate_x>true</interpolate_x>
+      </animation>
+      <script>
+        <loop>true</loop>
+        <auto_start>true</auto_start>
+        <trajectory id="0" type="walk">
+          <waypoint>
+            <time>0.00</time>
+            <pose>-11.29 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 150. sn'ye kadar bekleme -->
+          <waypoint>
+            <time>1.00</time>
+            <pose>-11.29 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>149.00</time>
+            <pose>-11.29 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>150.00</time>
+            <pose>-11.29 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 1. adim ileri: -11.29 -> -12.52 -->
+          <waypoint>
+            <time>151.00</time>
+            <pose>-11.90 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>152.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 15 sn bekleme -->
+          <waypoint>
+            <time>153.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>167.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>168.00</time>
+            <pose>-12.52 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- 2. adim ileri (kuyruk basina): -12.52 -> -13.76 -->
+          <waypoint>
+            <time>169.00</time>
+            <pose>-13.14 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>170.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- Kuyruk basinda 15 sn bekleme -->
+          <waypoint>
+            <time>171.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>184.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <waypoint>
+            <time>185.00</time>
+            <pose>-13.76 -5.25 1.0 0 0 3.14</pose>
+          </waypoint>
+          <!-- Yana (+Y) donus ve siradan cikis -->
+          <waypoint>
+            <time>185.50</time>
+            <pose>-13.76 -5.25 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>186.50</time>
+            <pose>-13.12 -4.31 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>187.50</time>
+            <pose>-12.48 -3.38 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>188.50</time>
+            <pose>-11.84 -2.44 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>189.50</time>
+            <pose>-11.20 -1.50 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>190.50</time>
+            <pose>-11.20 -1.50 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>599.00</time>
+            <pose>-11.20 -1.50 1.0 0 0 0.97</pose>
+          </waypoint>
+          <waypoint>
+            <time>600.00</time>
+            <pose>-11.20 -1.50 1.0 0 0 0.97</pose>
+          </waypoint>
+        </trajectory>
+      </script>
+    </actor>
+  </world>
+</sdf>
