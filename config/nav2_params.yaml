@@ -234,8 +234,8 @@ global_costmap:
         gauss_power: 2.0          # 1 = plain Gaussian, larger = wider core, steeper edge
         people_timeout: 1.0
         prediction_time: 0.0
-        history_max_cost: 200.0   # cost of places where people walk all the time
-        history_decay: 10.0       # s, time constant of forgetting
+        history_max_cost: 150.0   # cost of places where people walk all the time
+        history_decay: 15.0       # s, time constant of forgetting
       always_send_full_costmap: false
 
 planner_server:
