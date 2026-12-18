@@ -92,6 +92,7 @@ void HumanDetector::spaam_cb_(
                     "FIRST DR-SPAAM POSE RECEIVED! (Count: %zu)",
                     spaam_array->poses.size());
     }
+    timer_cb();
 }
 
 void HumanDetector::timer_cb() {
@@ -392,7 +393,8 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         }
 
         const bool lidar_recent = (stamp - t.last_lidar).seconds() <= 1.0;
-        t.L = -1.0 + t.L_cam + t.L_mot + (lidar_recent ? 0.8 : 0.0);
+        const double L = -1.0 + t.L_cam + t.L_mot + (lidar_recent ? 0.8 : 0.0);
+        t.L = std::clamp(L, -4.0, 4.0);
 
         if (!t.confirmed && t.L > 2.2)
             t.confirmed = true;
