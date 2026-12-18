@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <numeric>
 
 #include <rclcpp/rclcpp.hpp>
 
@@ -144,6 +145,14 @@ class HumanDetector : public ::rclcpp::Node {
 
     void associate_tracks_(const std::vector<Measurement> &meas,
                            const rclcpp::Time &stamp, bool is_lidar);
+
+    Measurement carry_forward(const Measurement &m, const Track &t,
+                              const rclcpp::Time &stamp);
+
+    std::vector<int> match_(const std::vector<Measurement> &meas,
+                            const std::vector<size_t> &meas_idx,
+                            const std::vector<size_t> &track_idx,
+                            const rclcpp::Time &stamp);
 
     human_state_msgs::msg::HumanStateArray
     build_output_(const rclcpp::Time &stamp);

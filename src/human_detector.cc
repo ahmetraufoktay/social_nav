@@ -11,7 +11,7 @@ HumanDetector::HumanDetector() : Node("human_detector") {
     max_age_empty_ = declare_parameter<double>("max_age_empty", 0.4);
     max_age_occluded_ = declare_parameter<double>("max_age_occluded", 3.0);
     fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
-    lidar_high_thresh_ = declare_parameter<double>("lidar_high_thresh", 0.9);
+    lidar_high_thresh_ = declare_parameter<double>("lidar_high_thresh", 0.85);
     lidar_score_tau_ = declare_parameter<double>("lidar_score_tau", 1.3);
 
     // Mahalanobis gate: %99 -> 9.21
@@ -187,9 +187,6 @@ void HumanDetector::timer_cb() {
                     continue;
 
                 const auto &hyp = det.results[0];
-                if (hyp.hypothesis.score < lidar_high_thresh_)
-                    continue;
-
                 geometry_msgs::msg::Pose fixed_lidar_pose;
 
                 if (transform_pose_(hyp.pose.pose, spaam_array_->header,
@@ -301,43 +298,38 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         t.stamp = stamp;
     }
 
-    // Bring a late measurement to the track's time using the track's velocity:
-    // z' = z + v * lag, R' = R + lag^2 * P11. No-op when lag is 0.
-    auto carry_forward = [&stamp](const Measurement &m, const Track &t) {
-        const double lag = std::max((t.stamp - stamp).seconds(), 0.0);
-        Measurement out = m;
-        out.x += t.vx * lag;
-        out.y += t.vy * lag;
-        out.r += lag * lag * t.P11;
-        return out;
-    };
-
     std::vector<int> assign(M, -1);
-    if (M > 0 && !tracks_.empty()) {
+    std::vector<bool> can_open(M, true);
 
-        std::vector<std::vector<double>> cost(
-            M, std::vector<double>(tracks_.size(), 0.0));
+    std::vector<size_t> all_tracks(tracks_.size());
+    std::iota(all_tracks.begin(), all_tracks.end(), 0);
 
-        // Mahalanobis Distance
-        // S = P00 + r
-        // d2 = (dx^2 + dy^2) / S
-        // Cost = d2 + 2 ln S Gauss negative log probability
+    if (!is_lidar) {
+        std::vector<size_t> all_meas(M);
+        std::iota(all_meas.begin(), all_meas.end(), 0);
+        assign = match_(meas, all_meas, all_tracks, stamp);
+    } else {
+        std::vector<size_t> high, low;
+        for (size_t i = 0; i < M; ++i)
+            (meas[i].score >= lidar_high_thresh_ ? high : low).push_back(i);
+        for (size_t i : low)
+            can_open[i] = false;
 
-        const double GATED = 1e6;
-        for (size_t i = 0; i < M; ++i) {
-            for (size_t j = 0; j < tracks_.size(); ++j) {
-                const Measurement m = carry_forward(meas[i], tracks_[j]);
-
-                const double S = tracks_[j].P00 + m.r;
-                const double dx = m.x - tracks_[j].px;
-                const double dy = m.y - tracks_[j].py;
-
-                const double d2 = (dx * dx + dy * dy) / S;
-                cost[i][j] = (d2 > gate_chi2_) ? GATED : d2 + 2.0 * std::log(S);
-            }
+        const std::vector<int> r1 = match_(meas, high, all_tracks, stamp);
+        std::vector<bool> taken(tracks_.size(), false);
+        for (size_t k = 0; k < high.size(); ++k) {
+            assign[high[k]] = r1[k];
+            if (r1[k] != -1)
+                taken[r1[k]] = true;
         }
 
-        assign = HungarianAlgorithm::solve(cost, GATED / 2.0);
+        std::vector<size_t> free_tracks;
+        for (size_t j = 0; j < tracks_.size(); ++j)
+            if (!taken[j])
+                free_tracks.push_back(j);
+        const std::vector<int> r2 = match_(meas, low, free_tracks, stamp);
+        for (size_t k = 0; k < low.size(); ++k)
+            assign[low[k]] = r2[k];
     }
 
     for (size_t i = 0; i < M; ++i) {
@@ -346,6 +338,8 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
 
         int idx = assign[i];
         if (idx == -1) {
+            if (!can_open[i])
+                continue;
             Track t;
             t.id = next_id_++;
             t.px = hx;
@@ -370,7 +364,7 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         } else {
             Track &t = tracks_[idx];
 
-            const Measurement m = carry_forward(meas[i], t);
+            const Measurement m = carry_forward(meas[i], t, stamp);
             kf_update(t, m.x, m.y, m.r);
             t.last_update = std::max(t.last_update, stamp);
             if (is_lidar) {
@@ -501,6 +495,56 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
                 (stamp - t.last_update).seconds());
         }
     }
+}
+
+Measurement HumanDetector::carry_forward(const Measurement &m, const Track &t,
+                                         const rclcpp::Time &stamp) {
+    // Bring a late measurement to the track's time using the track's velocity:
+    // z' = z + v * lag, R' = R + lag^2 * P11. No-op when lag is 0.
+    const double lag = std::max((t.stamp - stamp).seconds(), 0.0);
+    Measurement out = m;
+    out.x += t.vx * lag;
+    out.y += t.vy * lag;
+    out.r += lag * lag * t.P11;
+    return out;
+}
+
+std::vector<int> HumanDetector::match_(const std::vector<Measurement> &meas,
+                                       const std::vector<size_t> &meas_idx,
+                                       const std::vector<size_t> &track_idx,
+                                       const rclcpp::Time &stamp) {
+    std::vector<int> out(meas_idx.size(), -1);
+    if (meas_idx.empty() || track_idx.empty())
+        return out;
+
+    // Row a = meas[meas_idx[a]], column b = tracks_[track_idx[b]].
+    std::vector<std::vector<double>> cost(
+        meas_idx.size(), std::vector<double>(track_idx.size(), 0.0));
+
+    // Mahalanobis Distance
+    // S = P00 + r
+    // d2 = (dx^2 + dy^2) / S
+    // Cost = d2 + 2 ln S Gauss negative log probability
+    const double GATED = 1e6;
+    for (size_t a = 0; a < meas_idx.size(); ++a) {
+        for (size_t b = 0; b < track_idx.size(); ++b) {
+            const Track &t = tracks_[track_idx[b]];
+            const Measurement m = carry_forward(meas[meas_idx[a]], t, stamp);
+
+            const double S = t.P00 + m.r;
+            const double dx = m.x - t.px;
+            const double dy = m.y - t.py;
+
+            const double d2 = (dx * dx + dy * dy) / S;
+            cost[a][b] = (d2 > gate_chi2_) ? GATED : d2 + 2.0 * std::log(S);
+        }
+    }
+
+    const std::vector<int> sol = HungarianAlgorithm::solve(cost, GATED / 2.0);
+    for (size_t a = 0; a < sol.size(); ++a)
+        if (sol[a] != -1)
+            out[a] = static_cast<int>(track_idx[sol[a]]);
+    return out;
 }
 
 human_state_msgs::msg::HumanStateArray
