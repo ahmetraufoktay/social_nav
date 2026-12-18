@@ -104,17 +104,40 @@ ros2 run social_nav proxemics_checker
 
 ## People tracking
 
-`people_tracker` keeps one track per person and answers two questions separately: where the person is, and whether it is a person at all.
+`people_tracker` keeps one track per person and answers two questions separately: where the person is, and whether it is a person at all. The tracking logic (`src/perception/tracker.cc`) does not depend on ROS. The node (`src/perception/people_tracker_node.cc`) turns the detections into measurements in the `odom` frame and answers the tracker's questions about the camera and the LiDAR.
 
 - **Position:** LiDAR and camera detections update the same constant-velocity Kalman tracks independently, so a person does not have to be seen by both. Detections are matched with the Hungarian algorithm after a Mahalanobis gate. A detection that arrives late is carried forward to the track's time.
-- **Is it a person?** Each track has a log-odds score. Walking and camera detections raise it. Being in the camera's view without a camera detection lowers it. Outside the camera's view the score from the camera does not change.
+- **Association:** DR-SPAAM detections are matched in two stages, as in ByteTrack. Detections with a score of at least `lidar_high_thresh` are matched first and may start new tracks. Lower scores (down to 0.3) are only matched to the tracks that are left, so a partly hidden person keeps their track without low scores creating new ones.
+- **Is it a person?** Each track has a log-odds score with three parts:
+  - camera: a YOLO detection raises it, being in the camera's view without one lowers it. Outside the view it does not change.
+  - motion: set when the raw LiDAR positions of the last 1.5 s show a straight walk at walking speed, larger than the measurement noise. It stays set when the person stops.
+  - LiDAR: the DR-SPAAM score, averaged over time. On its own it cannot confirm a track.
+- **Lifecycle:** an unconfirmed track is dropped 0.5 s after its last detection. For a confirmed track the raw scan is checked. If the beams pass behind the track, the person has left and the track is dropped after 0.4 s. If something in front blocks the beams, the track is kept for up to 3 s.
 
 Only confirmed tracks are published, as a `HumanStateArray` in the `odom` frame with persistent IDs. A person stays confirmed after leaving the camera's view as long as the LiDAR keeps detecting them.
+
+Parameters (`people_tracker`):
+
+| Parameter           | Default  | Description                                                   |
+|---------------------|----------|---------------------------------------------------------------|
+| `fixed_frame`       | `odom`   | Frame of the tracks                                           |
+| `kf_q`              | `1.0`    | Process noise of the Kalman filter (the launch file sets 0.3) |
+| `kf_r`              | `0.0225` | LiDAR measurement variance [m²]                               |
+| `gate_chi2`         | `9.21`   | Mahalanobis gate (99 % in 2D)                                 |
+| `lidar_high_thresh` | `0.85`   | DR-SPAAM score needed to start a track                        |
+| `lidar_score_tau`   | `1.3`    | Time constant of the averaged DR-SPAAM score [s]              |
+| `max_age_candidate` | `0.5`    | Unconfirmed track without detections [s]                      |
+| `max_age_empty`     | `0.4`    | Confirmed track whose place looks empty [s]                   |
+| `max_age_occluded`  | `3.0`    | Confirmed track hidden behind something [s]                   |
+| `max_age`           | `0.8`    | Confirmed track otherwise [s]                                 |
+| `v_min`             | `0.3`    | Minimum speed for a heading [m/s]                             |
+| `fov_max_range_`    | `8.0`    | Range of the camera view used for camera evidence [m]         |
 
 Known limits:
 
 - Someone who has never moved and never been in the camera's view is not published. The LiDAR alone cannot tell them from furniture; the obstacle layer still sees them as an obstacle.
-- A static object can be confirmed by mistake if it appears to move. It is dropped once the camera looks at it.
+- A static object can still be confirmed by mistake if its detections drift as if it walked. It is dropped once the camera looks at it.
+- Two runs on the same data can give slightly different tracks. Camera detections are picked up by a timer, so the order of camera and LiDAR updates depends on timing.
 
 ## Social costmap layer
 
@@ -133,15 +156,16 @@ Known limits:
 
 ```
 config/     Nav2, slam_toolbox and RViz config
-include/    C++ headers
+include/    C++ headers, same structure as src/
 launch/     simulation, robot spawn and robot description launch files
 maps/       depot map (pgm + slam_toolbox posegraph)
 models/     Gazebo models (depot, actor)
 plugins/    costmap plugin description
 social_nav/ Python nodes
-src/        C++ nodes and the social costmap layer
+src/        C++ code: perception/ (people tracker), costmap/ (social layer),
+            tools/ (visualizer, ground-truth and proxemics nodes)
 urdf/       TurtleBot 4 and LiDAR description
-weights/    YOLOv8n weights
+weights/    YOLOv8n weights; DR-SPAAM weights in weights/dr_spaam (downloaded by setup.sh)
 worlds/     Gazebo worlds
 ```
 
