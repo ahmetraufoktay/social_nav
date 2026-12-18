@@ -50,6 +50,7 @@ struct Track {
     double P00, P01, P11;
     double yaw = 0.0;
     bool has_heading = false;
+    double s_bar = 0.5;
 
     double L = 0.0;
     double L_mot = 0.0;
@@ -93,6 +94,7 @@ class HumanDetector : public ::rclcpp::Node {
     double gate_chi2_;
     double fov_max_range_;
     double lidar_high_thresh_;
+    double lidar_score_tau_;
 
     std::deque<sensor_msgs::msg::Image::ConstSharedPtr> depth_buff_;
     image_geometry::PinholeCameraModel cam_model_;

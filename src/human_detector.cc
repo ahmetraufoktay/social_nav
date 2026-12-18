@@ -9,6 +9,7 @@ HumanDetector::HumanDetector() : Node("human_detector") {
     max_age_ = declare_parameter<double>("max_age", 0.8);
     fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
     lidar_high_thresh_ = declare_parameter<double>("lidar_high_thresh", 0.9);
+    lidar_score_tau_ = declare_parameter<double>("lidar_score_tau", 1.3);
 
     // Mahalanobis gate: %99 -> 9.21
     gate_chi2_ = declare_parameter<double>("gate_chi2", 9.21);
@@ -344,8 +345,10 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
             t.stamp = stamp;
             t.last_update = stamp;
 
-            if (is_lidar)
+            if (is_lidar) {
                 t.last_lidar = stamp;
+                t.s_bar = meas[i].score;
+            }
             t.hist.push_back({stamp, hx, hy});
 
             tracks_.push_back(t);
@@ -356,9 +359,16 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
             const Measurement m = carry_forward(meas[i], t);
             kf_update(t, m.x, m.y, m.r);
             t.last_update = std::max(t.last_update, stamp);
-            if (is_lidar)
+            if (is_lidar) {
+                const double l_dt =
+                    std::max((stamp - t.last_lidar).seconds(), 0.0);
+                // α = 1 − exp(−Δt / τ)
+                const double alpha = 1 - std::exp(-l_dt / lidar_score_tau_);
+                // s̄ ← (1−α)·s̄ + α·s
+                t.s_bar = (1 - alpha) * t.s_bar + alpha * m.score;
+
                 t.last_lidar = stamp;
-            else
+            } else
                 t.cam_hit = true;
 
             t.hist.push_back({t.stamp, t.px, t.py});
@@ -411,7 +421,9 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         }
 
         const bool lidar_recent = (stamp - t.last_lidar).seconds() <= 1.0;
-        const double L = -1.0 + t.L_cam + t.L_mot + (lidar_recent ? 0.8 : 0.0);
+        const double L_lidar =
+            lidar_recent ? std::clamp(2.0 * (t.s_bar - 0.5), -1.0, 1.0) : 0.0;
+        const double L = -1.0 + t.L_cam + t.L_mot + L_lidar;
         t.L = std::clamp(L, -4.0, 4.0);
 
         if (!t.confirmed && t.L > 2.2)
