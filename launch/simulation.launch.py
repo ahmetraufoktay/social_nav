@@ -342,8 +342,12 @@ def generate_launch_description():
     human_detector = Node(
         package="social_nav",
         executable='human_detector',
-        parameters=[{'fixed_frame': 'odom', 'v_min': 0.3,
-                    'use_sim_time': LaunchConfiguration('use_sim_time')}]
+        parameters=[{
+            'fixed_frame': 'odom',
+            'kf_q': 0.3,
+            'kf_r': 0.0225,
+            'use_sim_time': LaunchConfiguration('use_sim_time')
+        }]
     )
     human_state_visualizer = Node(
         package='social_nav',

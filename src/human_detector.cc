@@ -193,10 +193,13 @@ void HumanDetector::timer_cb() {
 void kf_predict(Track &t, double dt, double q) {
     t.px += t.vx * dt;
     t.py += t.vy * dt;
+
     double dt2 = dt * dt;
-    t.P00 += 2.0 * dt * t.P01 + dt2 * t.P11 + q * dt2 * dt2 / 4.0;
-    t.P01 += dt * t.P11 + q * dt2 * dt / 2.0;
-    t.P11 += q * dt2;
+    double dt3 = dt2 * dt;
+
+    t.P00 += 2.0 * dt * t.P01 + dt2 * t.P11 + q * dt3 / 3.0;
+    t.P01 += dt * t.P11 + q * dt2 / 2.0;
+    t.P11 += q * dt;
 }
 
 void kf_update(Track &t, double zx, double zy, double r) {
