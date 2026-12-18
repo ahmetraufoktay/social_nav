@@ -2,3 +2,4 @@
 .venv
 build
 compile_commands.json
+weights/dr_spaam/

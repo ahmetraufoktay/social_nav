@@ -5,3 +5,5 @@ ultralytics
 scipy
 tqdm
 gdown
+# DR-SPAAM library from the original authors, pinned for reproducibility (GPLv3).
+dr_spaam @ git+https://github.com/VisualComputingInstitute/2D_lidar_person_detection.git@d12e90225d52ba6c85d20061f1e7286d6a64aade#subdirectory=dr_spaam

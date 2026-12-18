@@ -132,6 +132,12 @@ install(PROGRAMS
   RENAME yolo_node
 )
 
+install(PROGRAMS
+  social_nav/dr_spaam_node.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME dr_spaam_node
+)
+
 install(DIRECTORY
   launch
   worlds

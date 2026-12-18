@@ -14,7 +14,6 @@ Social navigation experiments for a TurtleBot 4 in Gazebo. The robot drives arou
 
 - [actor_pose_plugin](https://github.com/ahmetraufoktay/actor_pose_plugin): publishes the actor poses from Gazebo
 - [human_state_msgs](https://github.com/ahmetraufoktay/human_state_msgs): `HumanState` and `HumanStateArray` messages
-- [2d_lidar_person_detection](https://github.com/TeamSOBITS/2d_lidar_person_detection) (`jazzy-devel`): DR-SPAAM
 
 ## Setup
 
@@ -31,14 +30,13 @@ source /opt/ros/jazzy/setup.bash
 
 1. Clones the missing source packages into `src/`
 2. Installs the ROS dependencies with `rosdep` (it asks for sudo)
-3. Creates `.venv` and installs the packages from `requirements.txt` (ultralytics, torch, ...)
-4. Downloads the DR-SPAAM weights
+3. Creates `.venv` and installs the packages from `requirements.txt` (ultralytics, torch, the `dr_spaam` library, ...)
+4. Downloads the DR-SPAAM weights into `weights/dr_spaam/`
 
 It is safe to run again; finished steps are skipped. It doesn't build or launch anything.
 
-Two settings have to be changed by hand:
+One setting has to be changed by hand:
 
-- `2d_lidar_person_detection/dr_spaam_ros/config/dr_spaam_param.yaml`: set `panoramic_scan: true`, because the LiDAR covers 360°.
 - `config/slam_lifelong.yaml`: set `map_file_name` to the absolute path of `maps/depot` on your machine (no file extension). It is used by the default `lifelong` mode.
 
 Then build:
@@ -90,7 +88,7 @@ ros2 launch social_nav simulation.launch.py human_source:=actors
 | Node                     | Language | Input                                                        | Output                                       |
 |--------------------------|----------|--------------------------------------------------------------|----------------------------------------------|
 | `yolo_node`              | Python   | `/oakd/rgb/preview/image_raw`                                | `/yolo_detections`, `/yolo_detections/image` |
-| `dr_spaam_ros`           | Python   | `/scan`                                                      | `/dr_spaam_detections`                       |
+| `dr_spaam_node`          | Python   | `/scan`                                                      | `/dr_spaam_detections_scored` (≥ 0.3, with scores), `/dr_spaam_detections` (≥ 0.9), `/dr_spaam_rviz` |
 | `human_detector`         | C++      | `/yolo_detections`, `/dr_spaam_detections`, `/oakd/rgb/preview/depth`, `/oakd/rgb/preview/camera_info` | `/human_detector/poses` |
 | `human_state_visualizer` | C++      | `/human_detector/poses`                                      | `/human_detector/markers`                    |
 | `actor_humans`           | C++      | `/actors/poses`, `/sim_ground_truth_pose`                    | `/human_detector/poses`                      |
@@ -151,3 +149,9 @@ worlds/     Gazebo worlds
 
 - [Ahmet Rauf OKTAY](https://github.com/ahmetraufoktay/)
 - [Fatih Eren SÖZEN](https://github.com/fatiheren26)
+
+## Credits
+
+The LiDAR person detector is DR-SPAAM by Dan Jia, Alexander Hermans and Bastian Leibe. `dr_spaam_node` uses their `dr_spaam` library ([VisualComputingInstitute/2D_lidar_person_detection](https://github.com/VisualComputingInstitute/2D_lidar_person_detection), GPLv3) and its pretrained weights. Its scan callback is adapted from the ROS 2 port by [TeamSOBITS](https://github.com/TeamSOBITS/2d_lidar_person_detection).
+
+> D. Jia, A. Hermans, B. Leibe. *DR-SPAAM: A Spatial-Attention and Auto-regressive Model for Person Detection in 2D Range Data.* IROS 2020.

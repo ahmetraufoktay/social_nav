@@ -24,7 +24,6 @@ clone() {  # clone <dir> <url> [branch]
 }
 clone actor_pose_plugin https://github.com/ahmetraufoktay/actor_pose_plugin.git
 clone human_state_msgs https://github.com/ahmetraufoktay/human_state_msgs.git
-clone 2d_lidar_person_detection https://github.com/TeamSOBITS/2d_lidar_person_detection.git jazzy-devel
 
 echo "==> Installing ROS dependencies with rosdep"
 if [[ ! -e /etc/ros/rosdep/sources.list.d/20-default.list ]]; then
@@ -40,7 +39,7 @@ fi
 "$PY" -m pip install --upgrade pip
 "$PY" -m pip install -r "$PKG_DIR/requirements.txt"
 
-DR_WEIGHTS="$SRC_DIR/2d_lidar_person_detection/dr_spaam_ros/weights"
+DR_WEIGHTS="$PKG_DIR/weights/dr_spaam"
 mkdir -p "$DR_WEIGHTS"
 if compgen -G "$DR_WEIGHTS/*.pth" >/dev/null; then
     echo "==> DR-SPAAM weights already present"

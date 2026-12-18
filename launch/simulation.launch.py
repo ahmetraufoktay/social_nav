@@ -41,8 +41,6 @@ def generate_launch_description():
     ros_gz_sim = FindPackageShare('ros_gz_sim')
     nav2_bringup = FindPackageShare('nav2_bringup')
 
-    dr_spaam_ros = FindPackageShare('dr_spaam_ros')
-
     ARGS = [
         DeclareLaunchArgument(
             name='namespace',
@@ -328,9 +326,17 @@ def generate_launch_description():
     )
 
     # Human Detection
-    dr_spaam = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(PathJoinSubstitution([dr_spaam_ros, 'launch', 'dr_spaam_ros.launch.py'])),
-        launch_arguments={'scan_topic_name': '/scan'}.items()
+    dr_spaam = Node(
+        package='social_nav',
+        executable='dr_spaam_node',
+        output='screen',
+        parameters=[{
+            'scan_topic': '/scan',
+            'use_gpu': True,
+            'panoramic_scan': True,   # the LiDAR covers 360 degrees
+            'publish_thresh': 0.3,    # /dr_spaam_detections_scored
+            'conf_thresh': 0.9,       # /dr_spaam_detections (PoseArray) and RViz
+        }]
     )
 
     yolo_node = Node(
