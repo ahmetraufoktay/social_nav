@@ -348,8 +348,8 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
             if (is_lidar) {
                 t.last_lidar = stamp;
                 t.s_bar = meas[i].score;
+                t.hist.push_back({stamp, hx, hy});
             }
-            t.hist.push_back({stamp, hx, hy});
 
             tracks_.push_back(t);
             idx = static_cast<int>(tracks_.size()) - 1;
@@ -368,10 +368,9 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
                 t.s_bar = (1 - alpha) * t.s_bar + alpha * m.score;
 
                 t.last_lidar = stamp;
+                t.hist.push_back({t.stamp, m.x, m.y});
             } else
                 t.cam_hit = true;
-
-            t.hist.push_back({t.stamp, t.px, t.py});
 
             while (!t.hist.empty() &&
                    (t.stamp - t.hist.front().t).seconds() > 1.5)
@@ -381,12 +380,22 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
                 const Sample &h_oldest = t.hist.front();
                 const Sample &h_newest = t.hist.back();
 
-                double delta_x = std::hypot((h_newest.x - h_oldest.x),
-                                            (h_newest.y - h_oldest.y));
-                double dt = (h_newest.t - h_oldest.t).seconds();
+                const double displacement = std::hypot(
+                    (h_newest.x - h_oldest.x), (h_newest.y - h_oldest.y));
+                const double dt = (h_newest.t - h_oldest.t).seconds();
+                const double d2 = (displacement * displacement) / (2.0 * kf_r_);
 
-                if (dt >= 1.0 && delta_x > 0.6) {
-                    const double v = delta_x / dt;
+                double path = 0.0;
+                for (size_t k = 1; k < t.hist.size(); ++k)
+                    path += std::hypot(t.hist[k].x - t.hist[k - 1].x,
+                                       t.hist[k].y - t.hist[k - 1].y);
+
+                const double straightness =
+                    (path > 1e-6) ? displacement / path : 0.0;
+
+                if (dt >= 1.0 && displacement > 0.6 && d2 > 9.21 &&
+                    straightness >= 0.6) {
+                    const double v = displacement / dt;
                     if (v >= 0.3 && v <= 2.5)
                         t.L_mot = 2.5;
                 }
