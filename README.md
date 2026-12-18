@@ -89,9 +89,9 @@ ros2 launch social_nav simulation.launch.py human_source:=actors
 |--------------------------|----------|--------------------------------------------------------------|----------------------------------------------|
 | `yolo_node`              | Python   | `/oakd/rgb/preview/image_raw`                                | `/yolo_detections`, `/yolo_detections/image` |
 | `dr_spaam_node`          | Python   | `/scan`                                                      | `/dr_spaam_detections_scored` (≥ 0.3, with scores), `/dr_spaam_detections` (≥ 0.9), `/dr_spaam_rviz` |
-| `people_tracker`         | C++      | `/yolo_detections`, `/dr_spaam_detections_scored`, `/scan`, `/oakd/rgb/preview/depth`, `/oakd/rgb/preview/camera_info` | `/human_detector/poses` |
-| `human_state_visualizer` | C++      | `/human_detector/poses`                                      | `/human_detector/markers`                    |
-| `actor_humans`           | C++      | `/actors/poses`, `/sim_ground_truth_pose`                    | `/human_detector/poses`                      |
+| `people_tracker`         | C++      | `/yolo_detections`, `/dr_spaam_detections_scored`, `/scan`, `/oakd/rgb/preview/depth`, `/oakd/rgb/preview/camera_info` | `/people/tracks` |
+| `human_state_visualizer` | C++      | `/people/tracks`                                             | `/people/markers`                            |
+| `actor_humans`           | C++      | `/actors/poses`, `/sim_ground_truth_pose`                    | `/people/tracks`                             |
 | `proxemics_checker`      | C++      | `/actors/poses`, `/sim_ground_truth_pose`                    | `proxemics_violations.csv`                   |
 
 `actor_humans` replaces YOLO, DR-SPAAM and `people_tracker` when `human_source:=actors`.
@@ -141,7 +141,7 @@ Known limits:
 
 ## Social costmap layer
 
-`social_costmap_layer::SocialLayer` is a Nav2 costmap plugin that reads `/human_detector/poses`. It adds an asymmetric Gaussian cost around each person, larger in the walking direction. It can also add cost where people have recently walked (`history_max_cost`, `history_decay`). It is enabled in both the local and the global costmap; its parameters are under `social_layer` in `config/nav2_params.yaml`.
+`social_costmap_layer::SocialLayer` is a Nav2 costmap plugin that reads `/people/tracks`. It adds an asymmetric Gaussian cost around each person, larger in the walking direction. It can also add cost where people have recently walked (`history_max_cost`, `history_decay`). It is enabled in both the local and the global costmap; its parameters are under `social_layer` in `config/nav2_params.yaml`.
 
 ## Notes
 

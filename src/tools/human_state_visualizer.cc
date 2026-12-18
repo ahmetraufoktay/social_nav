@@ -3,9 +3,9 @@
 namespace SocialNav {
 HumanStateVisualizer::HumanStateVisualizer() : Node("human_state_visualizer") {
     auto in_topic =
-        declare_parameter<std::string>("input_topic", "/human_detector/poses");
+        declare_parameter<std::string>("input_topic", "/people/tracks");
     auto out_topic = declare_parameter<std::string>("output_topic",
-                                                    "/human_detector/markers");
+                                                    "/people/markers");
 
     pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(
         out_topic, rclcpp::QoS(10));

@@ -28,7 +28,7 @@ class ActorHumans : public rclcpp::Node {
         max_range_ = declare_parameter<double>("max_range", 0.0); // 0 = all
 
         pub_ = create_publisher<human_state_msgs::msg::HumanStateArray>(
-            "/human_detector/poses", rclcpp::QoS(10));
+            "/people/tracks", rclcpp::QoS(10));
         sub_ = create_subscription<geometry_msgs::msg::PoseArray>(
             "/actors/poses", rclcpp::QoS(10),
             [this](geometry_msgs::msg::PoseArray::ConstSharedPtr m) {

@@ -56,7 +56,7 @@ PeopleTrackerNode::PeopleTrackerNode() : Node("people_tracker") {
 
     human_poses_pub_ =
         this->create_publisher<human_state_msgs::msg::HumanStateArray>(
-            "/human_detector/poses", rclcpp::QoS(10));
+            "/people/tracks", rclcpp::QoS(10));
 
     // LiDAR is processed as each scan arrives (spaam_cb_); the timer picks up
     // camera detections.

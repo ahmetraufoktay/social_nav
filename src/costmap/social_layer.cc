@@ -52,7 +52,7 @@ void SocialLayer::onInitialize() {
 
     human_sub_ =
         node->create_subscription<human_state_msgs::msg::HumanStateArray>(
-            "/human_detector/poses", rclcpp::QoS(10),
+            "/people/tracks", rclcpp::QoS(10),
             std::bind(&SocialLayer::human_cb_, this, std::placeholders::_1));
 
     declareParameter("enabled", rclcpp::ParameterValue(true));
