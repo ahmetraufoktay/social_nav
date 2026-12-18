@@ -1,52 +1,86 @@
 #pragma once
 
-// Data types of the people tracker.
+// Multi-person tracker for 2D LiDAR and RGB-D detections.
+// Kinematics: constant-velocity Kalman filter per track.
+// Existence: log-odds L = -1 + L_cam + L_mot + L_lidar; confirmed for L > 2.2,
+// unconfirmed for L < 0.
 
-#include <deque>
+#include <vector>
 
-#include <rclcpp/rclcpp.hpp>
+#include <rclcpp/logger.hpp>
+#include <rclcpp/time.hpp>
+
+#include <social_nav/perception/track.hh>
 
 namespace SocialNav {
 
-enum class Visibility { Unknown, Occluded, Empty };
+struct TrackerParams {
+    double v_min = 0.3;    // [m/s] min. speed for heading
+    double kf_q = 1.0;     // [m^2/s^3] process noise density
+    double kf_r = 0.0225;  // [m^2] LiDAR measurement variance
+    double gate_chi2 = 9.21;  // chi^2(2), p = 0.99
 
-struct Sample {
-    rclcpp::Time t;
-    double x, y;
+    double max_age = 0.8;            // [s] confirmed, visibility unknown
+    double max_age_candidate = 0.5;  // [s] unconfirmed
+    double max_age_empty = 0.4;      // [s] confirmed, empty
+    double max_age_occluded = 3.0;   // [s] confirmed, occluded
+
+    double lidar_high_thresh = 0.85;  // min. DR-SPAAM score for initiation
+    double lidar_score_tau = 1.3;     // [s] score smoothing constant
 };
 
-struct Measurement {
-    double x, y;
-    double r;
-    double score = 0.0;
+enum class Sensor { Camera, Lidar };
+
+// Sensor queries used by the tracker.
+class SensorContext {
+  public:
+    virtual ~SensorContext() = default;
+
+    // Camera FOV test; depth [m] along the optical axis.
+    virtual bool in_camera_fov(const Track &t, const rclcpp::Time &stamp,
+                               double &depth) = 0;
+
+    // Scan with this stamp is available.
+    virtual bool has_scan_at(const rclcpp::Time &stamp) const = 0;
+
+    // Visibility of the track in that scan.
+    virtual Visibility ray_test(const Track &t) = 0;
 };
 
-struct Track {
-    int id;
-    double px, py;
-    double vx = 0.0, vy = 0.0;
-    double P00, P01, P11;
-    double yaw = 0.0;
-    bool has_heading = false;
-    double s_bar = 0.5;
+class Tracker {
+  public:
+    Tracker(const TrackerParams &params, rclcpp::Logger logger);
 
-    double L = 0.0;
-    double L_mot = 0.0;
-    double L_cam = 0.0;
+    // Process one measurement batch of one sensor.
+    void update(const std::vector<Measurement> &meas, const rclcpp::Time &stamp,
+                Sensor sensor, SensorContext &ctx);
 
-    bool confirmed = false;
-    bool cam_hit = false;
-    std::deque<Sample> hist;
+    const std::vector<Track> &tracks() const { return tracks_; }
 
-    rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
-    rclcpp::Time last_update{0, 0, RCL_ROS_TIME};
-    rclcpp::Time last_lidar{0, 0, RCL_ROS_TIME};
-    rclcpp::Time last_cam_eval{0, 0, RCL_ROS_TIME};
+  private:
+    TrackerParams p_;
+    rclcpp::Logger logger_;
+    std::vector<Track> tracks_;
+    int next_id_{0};
 
-    // Lifecycle: result of the last ray test and since when it looks empty.
-    Visibility vis = Visibility::Unknown;
-    bool empty_seen = false;
-    rclcpp::Time empty_since{0, 0, RCL_ROS_TIME};
+    // Stages of update()
+    void predict_(const rclcpp::Time &stamp);
+    void associate_(const std::vector<Measurement> &meas,
+                    const rclcpp::Time &stamp, Sensor sensor,
+                    std::vector<int> &assign, std::vector<bool> &can_open) const;
+    void apply_(const std::vector<Measurement> &meas, const rclcpp::Time &stamp,
+                Sensor sensor, const std::vector<int> &assign,
+                const std::vector<bool> &can_open);
+    void prune_(const rclcpp::Time &stamp, Sensor sensor, SensorContext &ctx);
+    void update_belief_(const rclcpp::Time &stamp, Sensor sensor,
+                        SensorContext &ctx);
+
+    // apply_() helpers
+    Track start_track_(const Measurement &m, const rclcpp::Time &stamp,
+                       Sensor sensor);
+    void correct_track_(Track &t, const Measurement &meas,
+                        const rclcpp::Time &stamp, Sensor sensor) const;
+    void update_motion_evidence_(Track &t) const;
 };
 
 } // namespace SocialNav

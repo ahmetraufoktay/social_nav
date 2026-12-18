@@ -1,25 +1,25 @@
-#include <social_nav/perception/people_tracker.hh>
+#include <social_nav/perception/people_tracker_node.hh>
 
-// ROS node: subscriptions, turning YOLO and DR-SPAAM output into
-// measurements in the fixed frame, TF and depth helpers. Tracking itself is
-// in tracker.cc.
+#include <algorithm>
+#include <cmath>
+
+#include <tf2/LinearMath/Quaternion.h>
+#include <tf2/exceptions.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+
+#include <social_nav/perception/camera_depth.hh>
+#include <social_nav/perception/lidar_visibility.hh>
+
+using namespace std::chrono_literals;
 
 namespace SocialNav {
-PeopleTracker::PeopleTracker() : Node("people_tracker") {
-    fixed_frame_ = declare_parameter<std::string>("fixed_frame", "odom");
-    v_min_ = declare_parameter<double>("v_min", 0.3);
-    kf_q_ = declare_parameter<double>("kf_q", 1.0);
-    kf_r_ = declare_parameter<double>("kf_r", 0.0225);
-    max_age_ = declare_parameter<double>("max_age", 0.8);
-    max_age_candidate_ = declare_parameter<double>("max_age_candidate", 0.5);
-    max_age_empty_ = declare_parameter<double>("max_age_empty", 0.4);
-    max_age_occluded_ = declare_parameter<double>("max_age_occluded", 3.0);
-    fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
-    lidar_high_thresh_ = declare_parameter<double>("lidar_high_thresh", 0.85);
-    lidar_score_tau_ = declare_parameter<double>("lidar_score_tau", 1.3);
 
-    // Mahalanobis gate: %99 -> 9.21
-    gate_chi2_ = declare_parameter<double>("gate_chi2", 9.21);
+PeopleTrackerNode::PeopleTrackerNode() : Node("people_tracker") {
+    fixed_frame_ = declare_parameter<std::string>("fixed_frame", "odom");
+    tracker_params_ = declare_tracker_params_();
+    fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
+
+    tracker_ = std::make_unique<Tracker>(tracker_params_, get_logger());
 
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
@@ -45,23 +45,47 @@ PeopleTracker::PeopleTracker() : Node("people_tracker") {
     spaam_sub_ = this->create_subscription<vision_msgs::msg::Detection3DArray>(
         "/dr_spaam_detections_scored", rclcpp::QoS(10),
         [this](vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array) {
-            this->spaam_cb_(spaam_array);
+            spaam_cb_(spaam_array);
         });
 
     scan_sub_ = this->create_subscription<sensor_msgs::msg::LaserScan>(
         "/scan", rclcpp::SensorDataQoS(),
         [this](sensor_msgs::msg::LaserScan::ConstSharedPtr scan_msg) {
-            this->scan_cb_(scan_msg);
+            scan_cb_(scan_msg);
         });
 
     human_poses_pub_ =
         this->create_publisher<human_state_msgs::msg::HumanStateArray>(
             "/human_detector/poses", rclcpp::QoS(10));
 
-    timer_ = this->create_wall_timer(100ms, [this]() { this->timer_cb(); });
-};
+    // LiDAR is processed as each scan arrives (spaam_cb_); the timer picks up
+    // camera detections.
+    timer_ = this->create_wall_timer(100ms, [this]() { step_(); });
+}
 
-void PeopleTracker::intrinsics_cb_(
+TrackerParams PeopleTrackerNode::declare_tracker_params_() {
+    TrackerParams p;
+    p.v_min = declare_parameter<double>("v_min", p.v_min);
+    p.kf_q = declare_parameter<double>("kf_q", p.kf_q);
+    p.kf_r = declare_parameter<double>("kf_r", p.kf_r);
+    p.max_age = declare_parameter<double>("max_age", p.max_age);
+    p.max_age_candidate =
+        declare_parameter<double>("max_age_candidate", p.max_age_candidate);
+    p.max_age_empty =
+        declare_parameter<double>("max_age_empty", p.max_age_empty);
+    p.max_age_occluded =
+        declare_parameter<double>("max_age_occluded", p.max_age_occluded);
+    p.lidar_high_thresh =
+        declare_parameter<double>("lidar_high_thresh", p.lidar_high_thresh);
+    p.lidar_score_tau =
+        declare_parameter<double>("lidar_score_tau", p.lidar_score_tau);
+    p.gate_chi2 = declare_parameter<double>("gate_chi2", p.gate_chi2);
+    return p;
+}
+
+// ---------------------------------------------------------------- callbacks
+
+void PeopleTrackerNode::intrinsics_cb_(
     sensor_msgs::msg::CameraInfo::ConstSharedPtr int_msg) {
     if (!camera_model_initialized_) {
         cam_model_.fromCameraInfo(*int_msg);
@@ -70,8 +94,9 @@ void PeopleTracker::intrinsics_cb_(
     }
 }
 
-void PeopleTracker::depth_img_cb_(
+void PeopleTrackerNode::depth_img_cb_(
     sensor_msgs::msg::Image::ConstSharedPtr depth_img) {
+    // Keep ~1 s of frames so YOLO's latency still finds its frame.
     this->depth_buff_.push_back(depth_img);
     const rclcpp::Time newest(depth_img->header.stamp);
     while (
@@ -87,7 +112,7 @@ void PeopleTracker::depth_img_cb_(
     }
 }
 
-void PeopleTracker::yolo_cb_(
+void PeopleTrackerNode::yolo_cb_(
     vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array) {
     this->yolo_array_ = yolo_array;
     if (!yolo_received_) {
@@ -98,7 +123,7 @@ void PeopleTracker::yolo_cb_(
     }
 }
 
-void PeopleTracker::spaam_cb_(
+void PeopleTrackerNode::spaam_cb_(
     vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array) {
     this->spaam_array_ = spaam_array;
     if (!spaam_received_) {
@@ -107,113 +132,26 @@ void PeopleTracker::spaam_cb_(
                     "FIRST DR-SPAAM POSE RECEIVED! (Count: %zu)",
                     spaam_array->detections.size());
     }
-    timer_cb();
+    step_();
 }
 
-void PeopleTracker::scan_cb_(
+void PeopleTrackerNode::scan_cb_(
     sensor_msgs::msg::LaserScan::ConstSharedPtr scan_msg) {
     this->scan_msg_ = scan_msg;
 }
 
-void PeopleTracker::timer_cb() {
-    bool updated = false;
+// ----------------------------------------------------------------- pipeline
 
-    if (camera_model_initialized_ && yolo_array_ && !depth_buff_.empty()) {
-        const rclcpp::Time yolo_stamp(yolo_array_->header.stamp);
-        // Depth frame taken at the same instant as the RGB frame YOLO ran on.
-        const auto depth_img = find_depth_(yolo_stamp);
-        if (yolo_stamp != last_yolo_stamp_ && !depth_img) {
-            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-                                 "No depth frame within tolerance of YOLO "
-                                 "stamp, skipping detections");
-            last_yolo_stamp_ = yolo_stamp;
-        } else if (yolo_stamp != last_yolo_stamp_) {
-            // YOLO COORDINATE TRANSFORMATION
-            // x = (u - cx) * z_meter / fx;
-            // y = (v - cy) * z_meter / fy;
-
-            float fx = cam_model_.fx();
-            float cx = cam_model_.cx();
-            float fy = cam_model_.fy();
-            float cy = cam_model_.cy();
-
-            std_msgs::msg::Header cam_hdr = depth_img->header;
-            cam_hdr.stamp = yolo_array_->header.stamp;
-
-            std::vector<Measurement> yolo_meas;
-            for (const auto &detection : yolo_array_->detections) {
-                double u = detection.bbox.center.position.x;
-                double v = detection.bbox.center.position.y -
-                           0.25 * detection.bbox.size_y;
-
-                float z_meter = process_depth(depth_img, u, v);
-
-                if (std::isnan(z_meter)) {
-                    continue;
-                }
-
-                geometry_msgs::msg::Pose optical_pose;
-                optical_pose.position.x = (u - cx) * z_meter / fx;
-                optical_pose.position.y = (v - cy) * z_meter / fy;
-                optical_pose.position.z = z_meter;
-                optical_pose.orientation.w = 1.0;
-
-                geometry_msgs::msg::Pose fixed_pose;
-                if (!transform_pose_(optical_pose, cam_hdr, fixed_frame_,
-                                     fixed_pose)) {
-                    continue;
-                }
-
-                const double sigma = 0.05 + 0.015 * z_meter * z_meter;
-                Measurement m;
-                m.x = fixed_pose.position.x;
-                m.y = fixed_pose.position.y;
-                m.r = std::max(sigma * sigma, 0.025);
-
-                if (!detection.results.empty())
-                    m.score = detection.results[0].hypothesis.score;
-
-                yolo_meas.push_back(m);
-            }
-            associate_tracks_(yolo_meas, yolo_stamp, false);
-            last_yolo_stamp_ = yolo_stamp;
-            updated = true;
-        }
-    }
-
-    if (spaam_array_) {
-        const rclcpp::Time spaam_stamp(spaam_array_->header.stamp);
-        if (spaam_stamp != last_spaam_stamp_) {
-            std::vector<Measurement> spaam_meas;
-            for (const auto &det : spaam_array_->detections) {
-
-                if (det.results.empty())
-                    continue;
-
-                const auto &hyp = det.results[0];
-                geometry_msgs::msg::Pose fixed_lidar_pose;
-
-                if (transform_pose_(hyp.pose.pose, spaam_array_->header,
-                                    fixed_frame_, fixed_lidar_pose)) {
-                    Measurement m;
-                    m.x = fixed_lidar_pose.position.x;
-                    m.y = fixed_lidar_pose.position.y;
-                    m.r = kf_r_;
-                    m.score = hyp.hypothesis.score;
-                    spaam_meas.push_back(m);
-                }
-            }
-            associate_tracks_(spaam_meas, spaam_stamp, true);
-            last_spaam_stamp_ = spaam_stamp;
-            updated = true;
-        }
-    }
+void PeopleTrackerNode::step_() {
+    bool updated = process_camera_();
+    if (process_lidar_())
+        updated = true;
 
     if (!updated)
         return;
 
     auto human_output =
-        build_output_(std::max(last_yolo_stamp_, last_spaam_stamp_));
+        to_message_(std::max(last_yolo_stamp_, last_spaam_stamp_));
 
     RCLCPP_INFO_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
                          "Final Fusion Count: %zu", human_output.humans.size());
@@ -221,10 +159,202 @@ void PeopleTracker::timer_cb() {
     human_poses_pub_->publish(human_output);
 }
 
-bool PeopleTracker::transform_pose_(const geometry_msgs::msg::Pose &in,
-                                    const std_msgs::msg::Header &hdr,
-                                    const std::string &dst,
-                                    geometry_msgs::msg::Pose &out) {
+// YOLO boxes -> 3D points with the depth frame of the same instant.
+bool PeopleTrackerNode::process_camera_() {
+    if (!camera_model_initialized_ || !yolo_array_ || depth_buff_.empty())
+        return false;
+
+    const rclcpp::Time yolo_stamp(yolo_array_->header.stamp);
+    if (yolo_stamp == last_yolo_stamp_)
+        return false;
+
+    const auto depth_img = find_depth(depth_buff_, yolo_stamp);
+    if (!depth_img) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                             "No depth frame within tolerance of YOLO "
+                             "stamp, skipping detections");
+        last_yolo_stamp_ = yolo_stamp;
+        return false;
+    }
+
+    // x = (u - cx) * z / fx,  y = (v - cy) * z / fy
+    float fx = cam_model_.fx();
+    float cx = cam_model_.cx();
+    float fy = cam_model_.fy();
+    float cy = cam_model_.cy();
+
+    std_msgs::msg::Header cam_hdr = depth_img->header;
+    cam_hdr.stamp = yolo_array_->header.stamp;
+
+    std::vector<Measurement> yolo_meas;
+    for (const auto &detection : yolo_array_->detections) {
+        // Upper body: between the legs the depth would be the background.
+        double u = detection.bbox.center.position.x;
+        double v =
+            detection.bbox.center.position.y - 0.25 * detection.bbox.size_y;
+
+        float z_meter = median_depth(depth_img, u, v);
+        if (std::isnan(z_meter))
+            continue;
+
+        geometry_msgs::msg::Pose optical_pose;
+        optical_pose.position.x = (u - cx) * z_meter / fx;
+        optical_pose.position.y = (v - cy) * z_meter / fy;
+        optical_pose.position.z = z_meter;
+        optical_pose.orientation.w = 1.0;
+
+        geometry_msgs::msg::Pose fixed_pose;
+        if (!transform_pose_(optical_pose, cam_hdr, fixed_frame_, fixed_pose))
+            continue;
+
+        // Depth error grows with distance.
+        const double sigma = 0.05 + 0.015 * z_meter * z_meter;
+        Measurement m;
+        m.x = fixed_pose.position.x;
+        m.y = fixed_pose.position.y;
+        m.r = std::max(sigma * sigma, 0.025);
+        if (!detection.results.empty())
+            m.score = detection.results[0].hypothesis.score;
+
+        yolo_meas.push_back(m);
+    }
+
+    tracker_->update(yolo_meas, yolo_stamp, Sensor::Camera, *this);
+    last_yolo_stamp_ = yolo_stamp;
+    return true;
+}
+
+// DR-SPAAM detections (with score) -> fixed frame.
+bool PeopleTrackerNode::process_lidar_() {
+    if (!spaam_array_)
+        return false;
+
+    const rclcpp::Time spaam_stamp(spaam_array_->header.stamp);
+    if (spaam_stamp == last_spaam_stamp_)
+        return false;
+
+    std::vector<Measurement> spaam_meas;
+    for (const auto &det : spaam_array_->detections) {
+        if (det.results.empty())
+            continue;
+
+        const auto &hyp = det.results[0];
+        geometry_msgs::msg::Pose fixed_lidar_pose;
+        if (transform_pose_(hyp.pose.pose, spaam_array_->header, fixed_frame_,
+                            fixed_lidar_pose)) {
+            Measurement m;
+            m.x = fixed_lidar_pose.position.x;
+            m.y = fixed_lidar_pose.position.y;
+            m.r = tracker_params_.kf_r;
+            m.score = hyp.hypothesis.score;
+            spaam_meas.push_back(m);
+        }
+    }
+
+    tracker_->update(spaam_meas, spaam_stamp, Sensor::Lidar, *this);
+    last_spaam_stamp_ = spaam_stamp;
+    return true;
+}
+
+human_state_msgs::msg::HumanStateArray
+PeopleTrackerNode::to_message_(const rclcpp::Time &stamp) const {
+    human_state_msgs::msg::HumanStateArray out;
+    out.header.stamp = stamp;
+    out.header.frame_id = fixed_frame_;
+
+    for (const auto &t : tracker_->tracks()) {
+        if (!t.confirmed)
+            continue;
+        human_state_msgs::msg::HumanState h;
+        h.id = t.id;
+        h.pose.position.x = t.px;
+        h.pose.position.y = t.py;
+        h.pose.orientation.w = 1.0;
+        if (t.has_heading) {
+            tf2::Quaternion q;
+            q.setRPY(0, 0, t.yaw);
+            h.pose.orientation = tf2::toMsg(q);
+        }
+        h.velocity.x = t.vx;
+        h.velocity.y = t.vy;
+        h.heading_valid = t.has_heading;
+        out.humans.push_back(h);
+    }
+    return out;
+}
+
+// ------------------------------------------------------------ SensorContext
+
+bool PeopleTrackerNode::in_camera_fov(const Track &t, const rclcpp::Time &stamp,
+                                      double &depth) {
+    depth = 0.0;
+    if (!camera_model_initialized_ || depth_buff_.empty())
+        return false;
+
+    geometry_msgs::msg::Pose in;
+    in.position.x = t.px;
+    in.position.y = t.py;
+    in.position.z = 1.0; // body height
+    in.orientation.w = 1.0;
+
+    std_msgs::msg::Header src;
+    src.frame_id = fixed_frame_;
+    src.stamp = stamp;
+
+    geometry_msgs::msg::Pose cam;
+    // Only the camera frame id is needed here, any buffered frame has it.
+    if (!transform_pose_(in, src, depth_buff_.back()->header.frame_id, cam))
+        return false;
+
+    const double z = cam.position.z;
+    if (z < 0.2 || z > fov_max_range_)
+        return false;
+
+    const cv::Point2d px = cam_model_.project3dToPixel(
+        cv::Point3d(cam.position.x, cam.position.y, z));
+    const double width = cam_model_.fullResolution().width;
+    const double margin = 0.05 * width;
+    if (px.x < margin || px.x > width - margin)
+        return false;
+
+    depth = z;
+    return true;
+}
+
+bool PeopleTrackerNode::has_scan_at(const rclcpp::Time &stamp) const {
+    return scan_msg_ && rclcpp::Time(scan_msg_->header.stamp) == stamp;
+}
+
+Visibility PeopleTrackerNode::ray_test(const Track &t) {
+    if (!scan_msg_)
+        return Visibility::Unknown;
+
+    geometry_msgs::msg::Pose track_pose;
+    track_pose.position.x = t.px;
+    track_pose.position.y = t.py;
+    track_pose.position.z = 0.0;
+    track_pose.orientation.w = 1.0;
+
+    // Track position is in the fixed frame, at the time of this scan.
+    std_msgs::msg::Header src;
+    src.frame_id = fixed_frame_;
+    src.stamp = scan_msg_->header.stamp;
+
+    geometry_msgs::msg::Pose lidar_pose;
+    if (!transform_pose_(track_pose, src, scan_msg_->header.frame_id,
+                         lidar_pose))
+        return Visibility::Unknown;
+
+    return classify_visibility(*scan_msg_, lidar_pose.position.x,
+                               lidar_pose.position.y);
+}
+
+// -------------------------------------------------------------------- utils
+
+bool PeopleTrackerNode::transform_pose_(const geometry_msgs::msg::Pose &in,
+                                        const std_msgs::msg::Header &hdr,
+                                        const std::string &dst,
+                                        geometry_msgs::msg::Pose &out) {
     geometry_msgs::msg::PoseStamped pin, pout;
     pin.header = hdr;
     pin.pose = in;
@@ -239,77 +369,4 @@ bool PeopleTracker::transform_pose_(const geometry_msgs::msg::Pose &in,
     }
 }
 
-sensor_msgs::msg::Image::ConstSharedPtr
-PeopleTracker::find_depth_(const rclcpp::Time &stamp) const {
-    // Gazebo gives RGB and depth identical stamps; a real OAK-D may not, so
-    // accept the closest frame within a tolerance.
-    constexpr double kTol = 0.03;
-    sensor_msgs::msg::Image::ConstSharedPtr best;
-    double best_dt = kTol;
-    for (const auto &img : depth_buff_) {
-        const double dt =
-            std::abs((rclcpp::Time(img->header.stamp) - stamp).seconds());
-        if (dt <= best_dt) {
-            best_dt = dt;
-            best = img;
-        }
-    }
-    return best;
-}
-
-float PeopleTracker::process_depth(
-    const sensor_msgs::msg::Image::ConstSharedPtr &depth_msg, int u, int v,
-    int window) {
-    if (!depth_msg)
-        return std::numeric_limits<float>::quiet_NaN();
-
-    cv_bridge::CvImageConstPtr cv_ptr;
-    try {
-        cv_ptr = cv_bridge::toCvShare(depth_msg);
-    } catch (const cv_bridge::Exception &e) {
-        return std::numeric_limits<float>::quiet_NaN();
-    }
-
-    int half_win = window / 2;
-    std::vector<float> valid_depths;
-    valid_depths.reserve(window * window);
-
-    int rows = cv_ptr->image.rows;
-    int cols = cv_ptr->image.cols;
-
-    for (int dy = -half_win; dy <= half_win; ++dy) {
-        for (int dx = -half_win; dx <= half_win; ++dx) {
-            int px = u + dx;
-            int py = v + dy;
-
-            if (px >= 0 && px < cols && py >= 0 && py < rows) {
-                // ENCODING TYPE_32FC1
-                float z = cv_ptr->image.at<float>(py, px);
-
-                if (!std::isnan(z) && z > 0.2f && z < 8.0f) {
-                    valid_depths.push_back(z);
-                }
-            }
-        }
-    }
-
-    if (valid_depths.empty()) {
-        return std::numeric_limits<float>::quiet_NaN();
-    }
-
-    size_t mid = valid_depths.size() / 2;
-    std::nth_element(valid_depths.begin(), valid_depths.begin() + mid,
-                     valid_depths.end());
-
-    return valid_depths[mid];
-}
-
 } // namespace SocialNav
-
-int main(int argc, char **argv) {
-    rclcpp::init(argc, argv);
-    auto node = std::make_shared<SocialNav::PeopleTracker>();
-    rclcpp::spin(node);
-    rclcpp::shutdown();
-    return 0;
-}

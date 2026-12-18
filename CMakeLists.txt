@@ -33,9 +33,25 @@ find_package(OpenCV REQUIRED)
 find_package(human_state_msgs REQUIRED)
 
 add_executable(proxemics_checker src/tools/proxemics_checker.cc)
-add_executable(people_tracker
-  src/perception/people_tracker_node.cc
+# People tracking logic, independent of the ROS node
+add_library(people_tracking STATIC
   src/perception/tracker.cc
+  src/perception/kalman.cc
+  src/perception/association.cc
+  src/perception/lidar_visibility.cc
+)
+target_include_directories(people_tracking PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+)
+target_link_libraries(people_tracking PUBLIC
+  rclcpp::rclcpp
+  ${sensor_msgs_TARGETS}
+)
+
+add_executable(people_tracker
+  src/perception/people_tracker_main.cc
+  src/perception/people_tracker_node.cc
+  src/perception/camera_depth.cc
 )
 add_executable(human_state_visualizer src/tools/human_state_visualizer.cc)
 add_executable(actor_humans src/tools/actor_humans.cc)
@@ -74,6 +90,7 @@ target_link_libraries(social_costmap_layer
 pluginlib_export_plugin_description_file(nav2_costmap_2d plugins/social_layer_plugin.xml)
 
 target_link_libraries(people_tracker
+  people_tracking
   rclcpp::rclcpp
   ${std_msgs_TARGETS}
   ${geometry_msgs_TARGETS}
