@@ -8,6 +8,7 @@ HumanDetector::HumanDetector() : Node("human_detector") {
     kf_r_ = declare_parameter<double>("kf_r", 0.0225);
     max_age_ = declare_parameter<double>("max_age", 0.8);
     fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
+    lidar_high_thresh_ = declare_parameter<double>("lidar_high_thresh", 0.9);
 
     // Mahalanobis gate: %99 -> 9.21
     gate_chi2_ = declare_parameter<double>("gate_chi2", 9.21);
@@ -33,9 +34,9 @@ HumanDetector::HumanDetector() : Node("human_detector") {
             yolo_cb_(yolo_array);
         });
 
-    spaam_sub_ = this->create_subscription<geometry_msgs::msg::PoseArray>(
-        "/dr_spaam_detections", rclcpp::QoS(10),
-        [this](geometry_msgs::msg::PoseArray::ConstSharedPtr spaam_array) {
+    spaam_sub_ = this->create_subscription<vision_msgs::msg::Detection3DArray>(
+        "/dr_spaam_detections_scored", rclcpp::QoS(10),
+        [this](vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array) {
             this->spaam_cb_(spaam_array);
         });
 
@@ -84,13 +85,13 @@ void HumanDetector::yolo_cb_(
 }
 
 void HumanDetector::spaam_cb_(
-    geometry_msgs::msg::PoseArray::ConstSharedPtr spaam_array) {
+    vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array) {
     this->spaam_array_ = spaam_array;
     if (!spaam_received_) {
         spaam_received_ = true;
         RCLCPP_INFO(this->get_logger(),
                     "FIRST DR-SPAAM POSE RECEIVED! (Count: %zu)",
-                    spaam_array->poses.size());
+                    spaam_array->detections.size());
     }
     timer_cb();
 }
@@ -149,6 +150,10 @@ void HumanDetector::timer_cb() {
                 m.x = fixed_pose.position.x;
                 m.y = fixed_pose.position.y;
                 m.r = std::max(sigma * sigma, 0.025);
+
+                if (!detection.results.empty())
+                    m.score = detection.results[0].hypothesis.score;
+
                 yolo_meas.push_back(m);
             }
             associate_tracks_(yolo_meas, yolo_stamp, false);
@@ -161,14 +166,24 @@ void HumanDetector::timer_cb() {
         const rclcpp::Time spaam_stamp(spaam_array_->header.stamp);
         if (spaam_stamp != last_spaam_stamp_) {
             std::vector<Measurement> spaam_meas;
-            for (const auto &lidar_pose : spaam_array_->poses) {
+            for (const auto &det : spaam_array_->detections) {
+
+                if (det.results.empty())
+                    continue;
+
+                const auto &hyp = det.results[0];
+                if (hyp.hypothesis.score < lidar_high_thresh_)
+                    continue;
+
                 geometry_msgs::msg::Pose fixed_lidar_pose;
-                if (transform_pose_(lidar_pose, spaam_array_->header,
+
+                if (transform_pose_(hyp.pose.pose, spaam_array_->header,
                                     fixed_frame_, fixed_lidar_pose)) {
                     Measurement m;
                     m.x = fixed_lidar_pose.position.x;
                     m.y = fixed_lidar_pose.position.y;
-                    m.r = 0.0225;
+                    m.r = kf_r_;
+                    m.score = hyp.hypothesis.score;
                     spaam_meas.push_back(m);
                 }
             }

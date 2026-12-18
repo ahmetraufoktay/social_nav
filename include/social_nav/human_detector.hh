@@ -15,6 +15,7 @@
 
 #include <image_geometry/pinhole_camera_model.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
+#include <vision_msgs/msg/detection3_d_array.hpp>
 
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/exceptions.h>
@@ -39,6 +40,7 @@ struct Sample {
 struct Measurement {
     double x, y;
     double r;
+    double score = 0.0;
 };
 
 struct Track {
@@ -73,7 +75,8 @@ class HumanDetector : public ::rclcpp::Node {
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_img_sub_;
     rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr
         yolo_sub_;
-    rclcpp::Subscription<geometry_msgs::msg::PoseArray>::SharedPtr spaam_sub_;
+    rclcpp::Subscription<vision_msgs::msg::Detection3DArray>::SharedPtr
+        spaam_sub_;
 
     rclcpp::Publisher<human_state_msgs::msg::HumanStateArray>::SharedPtr
         human_poses_pub_;
@@ -89,11 +92,12 @@ class HumanDetector : public ::rclcpp::Node {
     double max_age_;
     double gate_chi2_;
     double fov_max_range_;
+    double lidar_high_thresh_;
 
     std::deque<sensor_msgs::msg::Image::ConstSharedPtr> depth_buff_;
     image_geometry::PinholeCameraModel cam_model_;
     vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array_;
-    geometry_msgs::msg::PoseArray::ConstSharedPtr spaam_array_;
+    vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array_;
 
     rclcpp::Time last_yolo_stamp_{0, 0, RCL_ROS_TIME};
     rclcpp::Time last_spaam_stamp_{0, 0, RCL_ROS_TIME};
@@ -108,7 +112,8 @@ class HumanDetector : public ::rclcpp::Node {
     void depth_img_cb_(sensor_msgs::msg::Image::ConstSharedPtr depth_img);
     void
     yolo_cb_(vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array);
-    void spaam_cb_(geometry_msgs::msg::PoseArray::ConstSharedPtr spaam_array);
+    void
+    spaam_cb_(vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array);
 
     void timer_cb();
 
