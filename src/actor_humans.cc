@@ -1,5 +1,5 @@
 // Perfect-perception experiment: publishes the Gazebo actors' true poses as the
-// same HumanStateArray that human_detector publishes, so the social layer can
+// same HumanStateArray that people_tracker publishes, so the social layer can
 // be tested without any detection or tracking error.
 //
 // ONLY for experiments (upper bound): the actors are visible everywhere, also

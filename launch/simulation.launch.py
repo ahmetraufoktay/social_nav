@@ -345,9 +345,9 @@ def generate_launch_description():
         parameters=[{'publish_debug_image': False, 'conf_threshold': 0.4}]
     )
 
-    human_detector = Node(
+    people_tracker = Node(
         package="social_nav",
-        executable='human_detector',
+        executable='people_tracker',
         parameters=[{
             'fixed_frame': 'odom',
             'kf_q': 0.3,
@@ -389,7 +389,7 @@ def generate_launch_description():
 
     human_detection_group = GroupAction(
         actions=[
-            GroupAction([torch_nodes, human_detector],
+            GroupAction([torch_nodes, people_tracker],
                         condition=source_is('detector')),
             GroupAction([actor_humans], condition=source_is('actors')),
             human_state_visualizer,

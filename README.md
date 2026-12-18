@@ -89,12 +89,12 @@ ros2 launch social_nav simulation.launch.py human_source:=actors
 |--------------------------|----------|--------------------------------------------------------------|----------------------------------------------|
 | `yolo_node`              | Python   | `/oakd/rgb/preview/image_raw`                                | `/yolo_detections`, `/yolo_detections/image` |
 | `dr_spaam_node`          | Python   | `/scan`                                                      | `/dr_spaam_detections_scored` (≥ 0.3, with scores), `/dr_spaam_detections` (≥ 0.9), `/dr_spaam_rviz` |
-| `human_detector`         | C++      | `/yolo_detections`, `/dr_spaam_detections`, `/oakd/rgb/preview/depth`, `/oakd/rgb/preview/camera_info` | `/human_detector/poses` |
+| `people_tracker`         | C++      | `/yolo_detections`, `/dr_spaam_detections_scored`, `/scan`, `/oakd/rgb/preview/depth`, `/oakd/rgb/preview/camera_info` | `/human_detector/poses` |
 | `human_state_visualizer` | C++      | `/human_detector/poses`                                      | `/human_detector/markers`                    |
 | `actor_humans`           | C++      | `/actors/poses`, `/sim_ground_truth_pose`                    | `/human_detector/poses`                      |
 | `proxemics_checker`      | C++      | `/actors/poses`, `/sim_ground_truth_pose`                    | `proxemics_violations.csv`                   |
 
-`actor_humans` replaces YOLO, DR-SPAAM and `human_detector` when `human_source:=actors`.
+`actor_humans` replaces YOLO, DR-SPAAM and `people_tracker` when `human_source:=actors`.
 
 `proxemics_checker` is not started by the launch file. Run it separately:
 
@@ -104,7 +104,7 @@ ros2 run social_nav proxemics_checker
 
 ## People tracking
 
-`human_detector` keeps one track per person and answers two questions separately: where the person is, and whether it is a person at all.
+`people_tracker` keeps one track per person and answers two questions separately: where the person is, and whether it is a person at all.
 
 - **Position:** LiDAR and camera detections update the same constant-velocity Kalman tracks independently, so a person does not have to be seen by both. Detections are matched with the Hungarian algorithm after a Mahalanobis gate. A detection that arrives late is carried forward to the track's time.
 - **Is it a person?** Each track has a log-odds score. Walking and camera detections raise it. Being in the camera's view without a camera detection lowers it. Outside the camera's view the score from the camera does not change.

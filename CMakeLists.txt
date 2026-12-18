@@ -33,7 +33,10 @@ find_package(OpenCV REQUIRED)
 find_package(human_state_msgs REQUIRED)
 
 add_executable(proxemics_checker src/proxemics_checker.cc)
-add_executable(human_detector src/human_detector.cc)
+add_executable(people_tracker
+  src/perception/people_tracker_node.cc
+  src/perception/tracker.cc
+)
 add_executable(human_state_visualizer src/human_state_visualizer.cc)
 add_executable(actor_humans src/actor_humans.cc)
 
@@ -44,7 +47,7 @@ target_include_directories(social_costmap_layer PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
-target_include_directories(human_detector PUBLIC
+target_include_directories(people_tracker PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
   ${OpenCV_INCLUDE_DIRS}
@@ -70,7 +73,7 @@ target_link_libraries(social_costmap_layer
 )
 pluginlib_export_plugin_description_file(nav2_costmap_2d plugins/social_layer_plugin.xml)
 
-target_link_libraries(human_detector
+target_link_libraries(people_tracker
   rclcpp::rclcpp
   ${std_msgs_TARGETS}
   ${geometry_msgs_TARGETS}
@@ -116,13 +119,13 @@ install(TARGETS social_costmap_layer
 
 install(TARGETS
   proxemics_checker
-  human_detector
+  people_tracker
   actor_humans
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(TARGETS 
-  human_detector 
+  people_tracker 
   human_state_visualizer
   DESTINATION lib/${PROJECT_NAME})
 
