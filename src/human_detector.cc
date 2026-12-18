@@ -7,6 +7,9 @@ HumanDetector::HumanDetector() : Node("human_detector") {
     kf_q_ = declare_parameter<double>("kf_q", 1.0);
     kf_r_ = declare_parameter<double>("kf_r", 0.0225);
     max_age_ = declare_parameter<double>("max_age", 0.8);
+    max_age_candidate_ = declare_parameter<double>("max_age_candidate", 0.5);
+    max_age_empty_ = declare_parameter<double>("max_age_empty", 0.4);
+    max_age_occluded_ = declare_parameter<double>("max_age_occluded", 3.0);
     fov_max_range_ = declare_parameter<double>("fov_max_range_", 8.0);
     lidar_high_thresh_ = declare_parameter<double>("lidar_high_thresh", 0.9);
     lidar_score_tau_ = declare_parameter<double>("lidar_score_tau", 1.3);
@@ -39,6 +42,12 @@ HumanDetector::HumanDetector() : Node("human_detector") {
         "/dr_spaam_detections_scored", rclcpp::QoS(10),
         [this](vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array) {
             this->spaam_cb_(spaam_array);
+        });
+
+    scan_sub_ = this->create_subscription<sensor_msgs::msg::LaserScan>(
+        "/scan", rclcpp::SensorDataQoS(),
+        [this](sensor_msgs::msg::LaserScan::ConstSharedPtr scan_msg) {
+            this->scan_cb_(scan_msg);
         });
 
     human_poses_pub_ =
@@ -95,6 +104,11 @@ void HumanDetector::spaam_cb_(
                     spaam_array->detections.size());
     }
     timer_cb();
+}
+
+void HumanDetector::scan_cb_(
+    sensor_msgs::msg::LaserScan::ConstSharedPtr scan_msg) {
+    this->scan_msg_ = scan_msg;
 }
 
 void HumanDetector::timer_cb() {
@@ -410,8 +424,41 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
     }
 
     std::vector<Track> kept;
-    for (const auto &t : tracks_) {
-        if ((stamp - t.last_update).seconds() <= max_age_)
+    for (auto &t : tracks_) {
+        const double age = (stamp - t.last_update).seconds();
+
+        if (!t.confirmed) {
+            if (age <= max_age_candidate_)
+                kept.push_back(t);
+            continue;
+        }
+
+        // Ray test only on a LiDAR update, against the scan of this very
+        // measurement. On camera updates keep the last LiDAR verdict.
+        if (is_lidar && scan_msg_ &&
+            rclcpp::Time(scan_msg_->header.stamp) == stamp)
+            t.vis = (age > 0.0) ? ray_test_(t) : Visibility::Unknown;
+
+        // Track how long the spot has looked empty; one empty scan is not
+        // enough.
+        if (t.vis == Visibility::Empty) {
+            if (!t.empty_seen) {
+                t.empty_seen = true;
+                t.empty_since = stamp;
+            }
+        } else {
+            t.empty_seen = false;
+        }
+
+        bool keep;
+        if (t.vis == Visibility::Empty)
+            keep = (stamp - t.empty_since).seconds() <= max_age_empty_;
+        else if (t.vis == Visibility::Occluded)
+            keep = age <= max_age_occluded_; // coasting behind someone
+        else
+            keep = age <= max_age_;
+
+        if (keep)
             kept.push_back(t);
     }
     tracks_ = std::move(kept);
@@ -444,9 +491,14 @@ void HumanDetector::associate_tracks_(const std::vector<Measurement> &meas,
         if (is_lidar) {
             RCLCPP_INFO(
                 get_logger(),
-                "iz %d L=%.2f cam=%.2f mot=%.1f lidar=%s FOV=%s dep=%.1f %s",
+                "iz %d L=%.2f cam=%.2f mot=%.1f lidar=%s FOV=%s dep=%.1f %s "
+                "vis=%s yas=%.2f",
                 t.id, t.L, t.L_cam, t.L_mot, lidar_recent ? "E" : "H",
-                fov ? "E" : "H", dep, t.confirmed ? "ONAYLI" : "aday");
+                fov ? "E" : "H", dep, t.confirmed ? "ONAYLI" : "aday",
+                t.vis == Visibility::Occluded ? "ORTULU"
+                : t.vis == Visibility::Empty  ? "BOS"
+                                              : "-",
+                (stamp - t.last_update).seconds());
         }
     }
 }
@@ -560,6 +612,76 @@ float HumanDetector::process_depth(
 
     return valid_depths[mid];
 }
+
+Visibility HumanDetector::ray_test_(const Track &t) {
+    if (!scan_msg_)
+        return Visibility::Unknown;
+
+    geometry_msgs::msg::Pose track_pose;
+    track_pose.position.x = t.px;
+    track_pose.position.y = t.py;
+    track_pose.position.z = 0.0;
+    track_pose.orientation.w = 1.0;
+
+    // Track position is in the fixed frame, at the time of this scan.
+    std_msgs::msg::Header src;
+    src.frame_id = fixed_frame_;
+    src.stamp = scan_msg_->header.stamp;
+
+    geometry_msgs::msg::Pose lidar_pose;
+    if (!transform_pose_(track_pose, src, scan_msg_->header.frame_id,
+                         lidar_pose))
+        return Visibility::Unknown;
+
+    double r_trk = std::hypot(lidar_pose.position.x, lidar_pose.position.y);
+    if (r_trk < 1e-3)
+        return Visibility::Unknown;
+
+    double theta = std::atan2(lidar_pose.position.y, lidar_pose.position.x);
+    double w = std::atan(0.3 / r_trk);
+
+    const int n = static_cast<int>(scan_msg_->ranges.size());
+    const double angle_min = scan_msg_->angle_min;
+    const double angle_inc = scan_msg_->angle_increment;
+
+    int i_start =
+        static_cast<int>(std::round((theta - w - angle_min) / angle_inc));
+    int i_end =
+        static_cast<int>(std::round((theta + w - angle_min) / angle_inc));
+
+    int occluded_votes = 0;
+    int empty_votes = 0;
+    int valid_rays = 0;
+
+    for (int i = i_start; i <= i_end; ++i) {
+        int idx = ((i % n) + n) % n;
+        float r_meas = scan_msg_->ranges[idx];
+
+        if (std::isnan(r_meas))
+            continue;
+
+        if (!std::isinf(r_meas) && r_meas < scan_msg_->range_min)
+            continue;
+
+        valid_rays++;
+
+        if (std::isinf(r_meas) || r_meas > r_trk + 0.5)
+            empty_votes++;
+        else if (r_meas < r_trk - 0.5)
+            occluded_votes++;
+    }
+
+    if (valid_rays == 0)
+        return Visibility::Unknown;
+
+    if (occluded_votes * 2 > valid_rays)
+        return Visibility::Occluded;
+    else if (empty_votes * 2 > valid_rays)
+        return Visibility::Empty;
+
+    return Visibility::Unknown;
+}
+
 } // namespace SocialNav
 
 int main(int argc, char **argv) {

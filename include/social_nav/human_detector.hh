@@ -11,6 +11,7 @@
 
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
 #include <std_msgs/msg/header.hpp>
 
 #include <image_geometry/pinhole_camera_model.hpp>
@@ -31,6 +32,8 @@
 using namespace std::chrono_literals;
 
 namespace SocialNav {
+
+enum class Visibility { Unknown, Occluded, Empty };
 
 struct Sample {
     rclcpp::Time t;
@@ -64,6 +67,11 @@ struct Track {
     rclcpp::Time last_update{0, 0, RCL_ROS_TIME};
     rclcpp::Time last_lidar{0, 0, RCL_ROS_TIME};
     rclcpp::Time last_cam_eval{0, 0, RCL_ROS_TIME};
+
+    // Lifecycle: result of the last ray test and since when it looks empty.
+    Visibility vis = Visibility::Unknown;
+    bool empty_seen = false;
+    rclcpp::Time empty_since{0, 0, RCL_ROS_TIME};
 };
 
 class HumanDetector : public ::rclcpp::Node {
@@ -78,6 +86,7 @@ class HumanDetector : public ::rclcpp::Node {
         yolo_sub_;
     rclcpp::Subscription<vision_msgs::msg::Detection3DArray>::SharedPtr
         spaam_sub_;
+    rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
 
     rclcpp::Publisher<human_state_msgs::msg::HumanStateArray>::SharedPtr
         human_poses_pub_;
@@ -91,6 +100,9 @@ class HumanDetector : public ::rclcpp::Node {
     std::string fixed_frame_;
     double v_min_, kf_q_, kf_r_;
     double max_age_;
+    double max_age_candidate_;
+    double max_age_empty_;
+    double max_age_occluded_;
     double gate_chi2_;
     double fov_max_range_;
     double lidar_high_thresh_;
@@ -100,6 +112,7 @@ class HumanDetector : public ::rclcpp::Node {
     image_geometry::PinholeCameraModel cam_model_;
     vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array_;
     vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array_;
+    sensor_msgs::msg::LaserScan::ConstSharedPtr scan_msg_;
 
     rclcpp::Time last_yolo_stamp_{0, 0, RCL_ROS_TIME};
     rclcpp::Time last_spaam_stamp_{0, 0, RCL_ROS_TIME};
@@ -116,6 +129,7 @@ class HumanDetector : public ::rclcpp::Node {
     yolo_cb_(vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array);
     void
     spaam_cb_(vision_msgs::msg::Detection3DArray::ConstSharedPtr spaam_array);
+    void scan_cb_(sensor_msgs::msg::LaserScan::ConstSharedPtr scan_msg);
 
     void timer_cb();
 
@@ -136,5 +150,7 @@ class HumanDetector : public ::rclcpp::Node {
 
     bool in_camera_fov_(const Track &t, const rclcpp::Time &stamp,
                         double &depth);
+
+    Visibility ray_test_(const Track &t);
 };
 } // namespace SocialNav
