@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 
 #include <rclcpp/rclcpp.hpp>
 
@@ -86,11 +87,10 @@ class HumanDetector : public ::rclcpp::Node {
     std::string fixed_frame_;
     double v_min_, kf_q_, kf_r_;
     double max_age_;
-    double max_age_confirmed_;
     double gate_chi2_;
     double fov_max_range_;
 
-    sensor_msgs::msg::Image::ConstSharedPtr depth_img_;
+    std::deque<sensor_msgs::msg::Image::ConstSharedPtr> depth_buff_;
     image_geometry::PinholeCameraModel cam_model_;
     vision_msgs::msg::Detection2DArray::ConstSharedPtr yolo_array_;
     geometry_msgs::msg::PoseArray::ConstSharedPtr spaam_array_;
@@ -115,6 +115,8 @@ class HumanDetector : public ::rclcpp::Node {
     bool transform_pose_(const geometry_msgs::msg::Pose &in,
                          const std_msgs::msg::Header &hdr,
                          const std::string &dst, geometry_msgs::msg::Pose &out);
+    sensor_msgs::msg::Image::ConstSharedPtr
+    find_depth_(const rclcpp::Time &stamp) const;
     float
     process_depth(const sensor_msgs::msg::Image::ConstSharedPtr &depth_msg,
                   int u, int v, int window = 5);

@@ -57,7 +57,15 @@ void HumanDetector::intrinsics_cb_(
 
 void HumanDetector::depth_img_cb_(
     sensor_msgs::msg::Image::ConstSharedPtr depth_img) {
-    this->depth_img_ = depth_img;
+    this->depth_buff_.push_back(depth_img);
+    const rclcpp::Time newest(depth_img->header.stamp);
+    while (
+        depth_buff_.size() > 1 &&
+        (newest - rclcpp::Time(depth_buff_.front()->header.stamp)).seconds() >
+            1.0) {
+        depth_buff_.pop_front();
+    }
+
     if (!depth_received_) {
         depth_received_ = true;
         RCLCPP_INFO(this->get_logger(), "FIRST DEPTH IMAGE RECEIVED!");
@@ -89,9 +97,16 @@ void HumanDetector::spaam_cb_(
 void HumanDetector::timer_cb() {
     bool updated = false;
 
-    if (camera_model_initialized_ && yolo_array_ && depth_img_) {
+    if (camera_model_initialized_ && yolo_array_ && !depth_buff_.empty()) {
         const rclcpp::Time yolo_stamp(yolo_array_->header.stamp);
-        if (yolo_stamp != last_yolo_stamp_) {
+        // Depth frame taken at the same instant as the RGB frame YOLO ran on.
+        const auto depth_img = find_depth_(yolo_stamp);
+        if (yolo_stamp != last_yolo_stamp_ && !depth_img) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                                 "No depth frame within tolerance of YOLO "
+                                 "stamp, skipping detections");
+            last_yolo_stamp_ = yolo_stamp;
+        } else if (yolo_stamp != last_yolo_stamp_) {
             // YOLO COORDINATE TRANSFORMATION
             // x = (u - cx) * z_meter / fx;
             // y = (v - cy) * z_meter / fy;
@@ -101,7 +116,7 @@ void HumanDetector::timer_cb() {
             float fy = cam_model_.fy();
             float cy = cam_model_.cy();
 
-            std_msgs::msg::Header cam_hdr = depth_img_->header;
+            std_msgs::msg::Header cam_hdr = depth_img->header;
             cam_hdr.stamp = yolo_array_->header.stamp;
 
             std::vector<Measurement> yolo_meas;
@@ -110,7 +125,7 @@ void HumanDetector::timer_cb() {
                 double v = detection.bbox.center.position.y -
                            0.25 * detection.bbox.size_y;
 
-                float z_meter = process_depth(depth_img_, u, v);
+                float z_meter = process_depth(depth_img, u, v);
 
                 if (std::isnan(z_meter)) {
                     continue;
@@ -201,7 +216,7 @@ void kf_update(Track &t, double zx, double zy, double r) {
 bool HumanDetector::in_camera_fov_(const Track &t, const rclcpp::Time &stamp,
                                    double &depth) {
     depth = 0.0;
-    if (!camera_model_initialized_ || !depth_img_)
+    if (!camera_model_initialized_ || depth_buff_.size() == 0)
         return false;
 
     geometry_msgs::msg::Pose in;
@@ -215,7 +230,8 @@ bool HumanDetector::in_camera_fov_(const Track &t, const rclcpp::Time &stamp,
     src.stamp = stamp;
 
     geometry_msgs::msg::Pose cam;
-    if (!transform_pose_(in, src, depth_img_->header.frame_id, cam))
+    // Only the camera frame id is needed here, any buffered frame has it.
+    if (!transform_pose_(in, src, depth_buff_.back()->header.frame_id, cam))
         return false;
 
     const double z = cam.position.z;
@@ -437,6 +453,24 @@ bool HumanDetector::transform_pose_(const geometry_msgs::msg::Pose &in,
                              "TF hatasi: %s", e.what());
         return false;
     }
+}
+
+sensor_msgs::msg::Image::ConstSharedPtr
+HumanDetector::find_depth_(const rclcpp::Time &stamp) const {
+    // Gazebo gives RGB and depth identical stamps; a real OAK-D may not, so
+    // accept the closest frame within a tolerance.
+    constexpr double kTol = 0.03;
+    sensor_msgs::msg::Image::ConstSharedPtr best;
+    double best_dt = kTol;
+    for (const auto &img : depth_buff_) {
+        const double dt =
+            std::abs((rclcpp::Time(img->header.stamp) - stamp).seconds());
+        if (dt <= best_dt) {
+            best_dt = dt;
+            best = img;
+        }
+    }
+    return best;
 }
 
 float HumanDetector::process_depth(
