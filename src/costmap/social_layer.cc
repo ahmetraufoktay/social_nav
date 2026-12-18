@@ -76,7 +76,7 @@ void SocialLayer::onInitialize() {
     node->get_parameter(name_ + "." + "gauss_power", gauss_power_);
     gauss_power_ = std::max(gauss_power_, 0.1);
 
-    // Value of cells that enter a rolling window; left uninitialized otherwise.
+    // initial value of cells entering the rolling window
     default_value_ = nav2_costmap_2d::FREE_SPACE;
     matchSize();
     current_ = true;
@@ -89,7 +89,7 @@ void SocialLayer::transform_humans_(
         return;
     }
 
-    // Drop detections that stopped being updated (e.g. the detector died).
+    // drop stale detections
     const rclcpp::Time stamp(msg->header.stamp, clock_->get_clock_type());
     if ((clock_->now() - stamp).seconds() > people_timeout_) {
         return;
@@ -124,7 +124,7 @@ void SocialLayer::update_history_() {
 
     for (const auto &msg : queue) {
         const double t = rclcpp::Time(msg->header.stamp).seconds();
-        if (t < last_history_stamp_) { // simulation was reset
+        if (t < last_history_stamp_) { // clock reset
             heat_.clear();
             last_history_stamp_ = 0.0;
         }
@@ -144,7 +144,7 @@ void SocialLayer::update_history_() {
             static_cast<int>(std::ceil(2.0 * HEAT_SIGMA / HEAT_RES));
         for (const auto &human : msg->humans) {
             if (human.misses > 0) {
-                continue; // only where somebody was really seen
+                continue; // observed cells only
             }
             geometry_msgs::msg::Pose pose;
             tf2::doTransform(human.pose, pose, tf);
@@ -185,7 +185,7 @@ void SocialLayer::updateBounds(double robot_x, double robot_y,
         return;
     }
 
-    // A rolling costmap moves with the robot; every layer has to follow it.
+    // follow the rolling window
     if (layered_costmap_->isRolling()) {
         updateOrigin(robot_x - getSizeInMetersX() / 2.0,
                      robot_y - getSizeInMetersY() / 2.0);
@@ -221,7 +221,7 @@ void SocialLayer::updateBounds(double robot_x, double robot_y,
         double hx = human.pose.position.x;
         double hy = human.pose.position.y;
 
-        // Also cover the places where the person is predicted to be.
+        // predicted positions
         double ex = hx + human.velocity.x * prediction_time_;
         double ey = hy + human.velocity.y * prediction_time_;
 
@@ -276,7 +276,7 @@ void SocialLayer::updateCosts(nav2_costmap_2d::Costmap2D &master_grid,
         }
     }
 
-    // Places where people walk all the time: passable, but expensive.
+    // frequently occupied areas: high but non-lethal cost
     if (!heat_.empty()) {
         const double now = clock_->now().seconds();
         for (int j = min_j; j < max_j; ++j) {

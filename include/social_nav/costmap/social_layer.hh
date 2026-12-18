@@ -39,7 +39,7 @@ class SocialLayer : public nav2_costmap_2d::CostmapLayer {
 
     human_state_msgs::msg::HumanStateArray::ConstSharedPtr latest_humans_;
 
-    // Detections of the last update, in the costmap's global frame.
+    // last detections, costmap global frame
     std::vector<human_state_msgs::msg::HumanState> humans_in_global_;
 
     std::mutex data_mutex_;
@@ -57,22 +57,22 @@ class SocialLayer : public nav2_costmap_2d::CostmapLayer {
     double body_radius_{0.30};
     double max_social_cost_{200.0};
     double cutoff_radius_{2.50};
-    // 1 = plain Gaussian; larger = wider high-cost core with a steeper edge.
+    // exponent of the Gaussian; 1 = standard, > 1 = flatter core
     double gauss_power_{1.0};
     double people_timeout_{1.0};
 
-    // Prediction: moving people are also drawn up to this many seconds ahead.
+    // [s] prediction horizon for moving people
     double prediction_time_{0.0};
 
-    // History: decaying record of where people were seen (global frame).
+    // occupancy history with exponential decay, global frame
     struct HeatCell {
         double value{0.0}; // 0..1
-        double stamp{0.0}; // s
+        double stamp{0.0}; // [s]
     };
-    static constexpr double HEAT_RES = 0.2;  // m
-    static constexpr double HEAT_SIGMA = 0.4; // m
-    static constexpr double HEAT_RISE = 1.0; // s of presence to reach 63 %
-    static constexpr double HEAT_MIN = 0.05; // below this a cell is forgotten
+    static constexpr double HEAT_RES = 0.2;  // [m]
+    static constexpr double HEAT_SIGMA = 0.4; // [m]
+    static constexpr double HEAT_RISE = 1.0; // [s] rise time constant
+    static constexpr double HEAT_MIN = 0.05; // pruning threshold
 
     static int64_t heat_key_(int cx, int cy) {
         return (static_cast<int64_t>(cx) << 32) |
@@ -85,7 +85,7 @@ class SocialLayer : public nav2_costmap_2d::CostmapLayer {
         history_queue_; // guarded by data_mutex_
     double last_history_stamp_{0.0};
     double history_max_cost_{0.0}; // 0 disables the history
-    double history_decay_{45.0};   // s
+    double history_decay_{45.0};   // [s]
 };
 
 } // namespace social_costmap_layer
