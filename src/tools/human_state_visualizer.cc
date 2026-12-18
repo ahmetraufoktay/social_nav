@@ -1,4 +1,4 @@
-#include <social_nav/human_state_visualizer.hh>
+#include <social_nav/tools/human_state_visualizer.hh>
 
 namespace SocialNav {
 HumanStateVisualizer::HumanStateVisualizer() : Node("human_state_visualizer") {

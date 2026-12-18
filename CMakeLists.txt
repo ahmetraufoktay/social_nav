@@ -32,15 +32,15 @@ find_package(cv_bridge REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(human_state_msgs REQUIRED)
 
-add_executable(proxemics_checker src/proxemics_checker.cc)
+add_executable(proxemics_checker src/tools/proxemics_checker.cc)
 add_executable(people_tracker
   src/perception/people_tracker_node.cc
   src/perception/tracker.cc
 )
-add_executable(human_state_visualizer src/human_state_visualizer.cc)
-add_executable(actor_humans src/actor_humans.cc)
+add_executable(human_state_visualizer src/tools/human_state_visualizer.cc)
+add_executable(actor_humans src/tools/actor_humans.cc)
 
-add_library(social_costmap_layer SHARED src/social_layer.cc)
+add_library(social_costmap_layer SHARED src/costmap/social_layer.cc)
 
 target_include_directories(social_costmap_layer PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

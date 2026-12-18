@@ -1,4 +1,4 @@
-#include "social_costmap_layer/social_layer.hh"
+#include "social_nav/costmap/social_layer.hh"
 
 #include <algorithm>
 #include <cmath>
